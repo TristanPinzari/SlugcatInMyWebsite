@@ -93,12 +93,19 @@ extensions. Sound always starts off: after a refresh the browser won't play
 audio until you click the page.
 
 When the automatic terrain gets a page wrong, **Edit terrain** in the popup
-outlines the terrain on the page and lets you click boxes to switch them on or
-off (↑/↓ pick a bigger or smaller box, **Clear all** switches all terrain off
-until the page reloads, Esc finishes). Your changes are saved per page address
-as CSS selectors (`src/editor.ts`), so pages that change constantly (a feed,
-say) may not keep them reliably; pages not used for 60 days are forgotten, and
-**Clear terrain** forgets them all.
+outlines the terrain on the page. Click a box to choose: **Terrain**, **Not
+terrain** or **Automatic**, for **this box** or **all like it** (every post in
+a feed, say), on **this page** or the **whole site**. Shift+click just switches
+a box; ↑ picks a bigger box and ↓ one behind (under an overlay); Alt+click uses
+the page as usual; Ctrl+Z undoes; **Hide all** switches all terrain off until
+the page reloads, to switch on just the boxes you want; Esc finishes.
+
+Choices are saved (`src/editor.ts`) by what tends to stay the same on a page,
+like boxes' classes and test ids, not their position, and one box among many
+alike also by the start of its text, so they keep working as a feed loads
+more (`src/selectors.ts`). A page's own choices win over its site's. Pages and
+sites not used for 60 days are forgotten, and **Clear terrain** forgets them
+all.
 
 **Follow tabs** (off by default) makes the Slugcats come along to every tab
 you look at, carrying on from where they were on your screen in the tab you

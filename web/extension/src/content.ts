@@ -15,7 +15,7 @@ import { pushRoundTerrain, type KeyedSlugcat, type TerrainElement } from "../../
 import type { SlugcatApi } from "../../site/src/slugcat/runtime";
 import { SoundPlayer } from "../../site/src/slugcat/sound";
 import type { FromFrame, ToFrame } from "./protocol";
-import { PageOverrides, TerrainEditor } from "./editor";
+import { TerrainEditor, TerrainRules } from "./editor";
 import { startHandoff } from "./handoff";
 import { extensionAlive, loadSettings } from "./settings";
 import { findPageTerrain, isRound, type TerrainOverrides } from "./terrain";
@@ -112,7 +112,7 @@ function start(command: ContentCommand): Running {
   // this page on top (editor.ts).
   let nextScan = 0;
   const rescan = () => (nextScan = 0);
-  const overrides = new PageOverrides(rescan);
+  const overrides = new TerrainRules(rescan);
   void overrides.load().then(rescan);
   const editor = new TerrainEditor(overrides, rescan);
 
@@ -129,9 +129,9 @@ function start(command: ContentCommand): Running {
     buttons = e.buttons;
     if (editor.active) editor.hover(e.clientX, e.clientY);
   };
-  /** While editing, the page doesn't get clicks (no following links, opening menus, …). */
+  /** While editing, the page doesn't get clicks (no following links, opening menus, …), unless Alt is held. */
   const swallow = (e: Event) => {
-    if (!editor.active || editor.owns(e)) return false;
+    if (!editor.active || editor.owns(e) || (e as MouseEvent).altKey) return false;
     e.preventDefault();
     e.stopImmediatePropagation();
     return true;
@@ -164,14 +164,15 @@ function start(command: ContentCommand): Running {
   on("selectstart", (e) => { if (dragging) e.preventDefault(); });
   for (const type of ["mousedown", "mouseup", "dblclick", "auxclick", "contextmenu"] as const) on(type, swallow);
   on("click", (e) => {
-    // A click switches the box under the pointer (unless it was a Slugcat being carried).
-    if (swallow(e) && e.button === 0 && !dragged) editor.toggle(elements);
+    // A click opens the choices for the box under the pointer (unless it was a Slugcat being carried).
+    if (swallow(e) && e.button === 0 && !dragged) editor.click(elements, e.clientX, e.clientY, e.shiftKey);
   });
   on("keydown", (e) => {
     if (!editor.active) return;
-    if (e.key === "Escape") editor.setActive(false);
+    if (e.key === "Escape") editor.escape();
     else if (e.key === "ArrowUp") editor.climb(1);
     else if (e.key === "ArrowDown") editor.climb(-1);
+    else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") editor.undo();
     else return;
     e.preventDefault();
     e.stopImmediatePropagation();
@@ -181,7 +182,7 @@ function start(command: ContentCommand): Running {
   const ids = new WeakMap<Element, number>();
   let nextId = 1;
   let elements: TerrainElement[] = [];
-  let resolved: TerrainOverrides = { include: new Set(), exclude: new Set() };
+  let resolved: TerrainOverrides & { applied: number } = { include: new Set(), exclude: new Set(), applied: 0 };
   let frame = 0;
 
   // Hand-off between tabs: carry on from where the Slugcats were in the tab you
@@ -274,7 +275,7 @@ function start(command: ContentCommand): Running {
       pointerX, pointerY, buttons, pressed,
     });
     pressed = false;
-    editor.frame(elements, resolved.exclude);
+    editor.frame(elements, resolved);
     player.frame();
     frame = requestAnimationFrame(tick);
   };

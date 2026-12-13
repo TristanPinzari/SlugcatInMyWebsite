@@ -1,102 +1,156 @@
 // The terrain editor: an optional mode (the popup's "Edit terrain") for fixing
 // the automatic terrain detection (terrain.ts) on a page. Detection still runs
-// as usual; here you click boxes to switch them between terrain and not, and
-// those choices win over the guesswork. They're saved per page (as CSS
-// selectors, in the extension's storage) and used whenever the Slugcats are on
-// that page again, editor open or not.
+// as usual; here you pick boxes and choose whether they're terrain, and those
+// choices win over the guesswork. A choice covers one box or every box like it
+// (selectors.ts), on this page or the whole site, and is saved in the
+// extension's storage (terrainEdits.ts), so it applies whenever the Slugcats
+// are there again, editor open or not.
 import type { TerrainElement } from "../../site/src/slugcat/engine";
+import { boxOf, findAll, similarSelector } from "./selectors";
 import type { TerrainOverrides } from "./terrain";
-import { readEdits, TERRAIN_KEY_PREFIX, type SavedEdits } from "./terrainEdits";
+import { pageKey, readEdits, siteKey, type SavedEdits, type TerrainRule } from "./terrainEdits";
 
-/** A CSS selector that finds this element again (when the page is loaded again). */
-function selectorFor(element: Element): string {
-  const parts: string[] = [];
-  for (let e: Element | null = element; e && e !== document.documentElement; e = e.parentElement) {
-    if (e.id && document.querySelectorAll(`#${CSS.escape(e.id)}`).length === 1) {
-      parts.unshift(`#${CSS.escape(e.id)}`);
-      break;
-    }
-    const parent = e.parentElement;
-    const tag = e.tagName.toLowerCase();
-    if (!parent) {
-      parts.unshift(tag);
-      break;
-    }
-    const same = Array.from(parent.children).filter((child) => child.tagName === e!.tagName);
-    parts.unshift(same.length > 1 ? `${tag}:nth-of-type(${same.indexOf(e) + 1})` : tag);
-  }
-  return parts.join(" > ");
-}
+type Scope = "page" | "site";
+const empty = (): SavedEdits => ({ rules: [], used: 0 });
 
-/** The terrain editor's choices for the current page, saved in the extension's storage (terrainEdits.ts). */
-export class PageOverrides {
-  private saved: SavedEdits = { include: [], exclude: [], used: 0 };
-  private readonly key = `${TERRAIN_KEY_PREFIX}${location.origin}${location.pathname}`;
+/** The terrain choices that apply on this page: the site's, then the page's own (saved in the extension's storage). */
+export class TerrainRules {
+  private saved: Record<Scope, SavedEdits> = { page: empty(), site: empty() };
+  private readonly keys: Record<Scope, string> = { page: pageKey(location), site: siteKey(location) };
+  /** Earlier choices, for Undo (this visit only). */
+  private readonly history: Array<Record<Scope, TerrainRule[]>> = [];
   private readonly onStorage: (changes: Record<string, chrome.storage.StorageChange>, area: string) => void;
 
-  /** `changed` is called when the saved edits change elsewhere (the popup's "Clear terrain"). */
-  constructor(changed: () => void) {
+  /** `changed` is called when the choices change, here or elsewhere (the popup's "Clear terrain"). */
+  constructor(private readonly changed: () => void) {
     this.onStorage = (changes, area) => {
-      if (area !== "local" || !(this.key in changes)) return;
-      const value = changes[this.key].newValue;
-      this.saved = value === undefined ? { include: [], exclude: [], used: 0 } : readEdits(value);
-      changed();
+      if (area !== "local") return;
+      for (const scope of ["page", "site"] as const) {
+        if (!(this.keys[scope] in changes)) continue;
+        const value = changes[this.keys[scope]].newValue;
+        this.saved[scope] = value === undefined ? empty() : readEdits(value);
+        changed();
+      }
     };
     chrome.storage.onChanged.addListener(this.onStorage);
   }
 
   async load(): Promise<void> {
-    const value = (await chrome.storage.local.get(this.key))[this.key];
-    if (value === undefined) return;
-    this.saved = readEdits(value);
-    void this.store(); // marks them as used now, so they aren't pruned as stale
+    const stored = await chrome.storage.local.get([this.keys.page, this.keys.site]);
+    for (const scope of ["page", "site"] as const) {
+      if (stored[this.keys[scope]] === undefined) continue;
+      this.saved[scope] = readEdits(stored[this.keys[scope]]);
+      void this.store(scope); // marks them as used now, so they aren't pruned as stale
+    }
   }
 
-  get count(): number {
-    return this.saved.include.length + this.saved.exclude.length;
+  /** How many choices are saved for this page, or for its site. */
+  count(scope: Scope): number {
+    return this.saved[scope].rules.length;
   }
 
-  /** The saved selectors, as elements on the page right now. */
-  resolve(): TerrainOverrides {
-    const find = (selectors: string[]) => {
-      const found = new Set<Element>();
-      for (const selector of selectors) {
-        try {
-          const element = document.querySelector(selector);
-          if (element) found.add(element);
-        } catch {
-          // not a valid selector (anymore); skip it
-        }
-      }
-      return found;
-    };
-    return { include: find(this.saved.include), exclude: find(this.saved.exclude) };
+  get canUndo(): boolean {
+    return this.history.length > 0;
   }
 
-  /** Makes the element terrain (or not), whatever the detection thinks. */
-  set(element: Element, terrain: boolean): void {
-    const selector = selectorFor(element);
-    const include = this.saved.include.filter((s) => s !== selector);
-    const exclude = this.saved.exclude.filter((s) => s !== selector);
-    (terrain ? include : exclude).push(selector);
-    this.saved = { include, exclude, used: Date.now() };
-    void this.store();
+  /**
+   * What the choices make of the page right now: the boxes made terrain or
+   * not (a later choice wins over an earlier one, and the page's over the
+   * site's), and how many of the choices find anything here.
+   */
+  resolve(): TerrainOverrides & { applied: number } {
+    const state = new Map<Element, boolean>();
+    let applied = 0;
+    for (const rule of [...this.saved.site.rules, ...this.saved.page.rules]) {
+      const found = findAll(rule.selector, rule.all, rule.text);
+      if (found.length > 0) applied++;
+      for (const element of found) state.set(element, rule.terrain);
+    }
+    const include = new Set<Element>(), exclude = new Set<Element>();
+    for (const [element, terrain] of state) (terrain ? include : exclude).add(element);
+    return { include, exclude, applied };
   }
 
-  /** Forgets every choice for this page: back to the automatic detection. */
-  clear(): void {
-    this.saved = { include: [], exclude: [], used: 0 };
-    void this.store();
+  /** The boxes a choice for this one would cover: just it, or every box like it. */
+  targets(element: Element, all: boolean): Element[] {
+    return all ? findAll(similarSelector(element), true) : [element];
+  }
+
+  /**
+   * The boxes your choices covering this element cover (it, and any other box
+   * an "all like it" choice covers): what going back to automatic for it resets.
+   */
+  chosenWith(element: Element): Set<Element> {
+    const covered = new Set<Element>();
+    for (const rule of [...this.saved.site.rules, ...this.saved.page.rules]) {
+      const found = findAll(rule.selector, rule.all, rule.text);
+      if (found.includes(element)) for (const other of found) covered.add(other);
+    }
+    return covered;
+  }
+
+  /** Makes the element (or every one like it) terrain or not, on this page or the whole site. */
+  set(element: Element, terrain: boolean, all: boolean, scope: Scope): void {
+    this.remember();
+    const box = all ? { selector: similarSelector(element) } : boxOf(element);
+    this.saved[scope].rules = [
+      ...this.saved[scope].rules.filter((rule) => !(rule.selector === box.selector && rule.all === all)),
+      { ...box, terrain, all },
+    ];
+    // (A choice for the site should show here too: drop this page's choices it would hide.)
+    if (scope === "site") this.drop("page", this.targets(element, all));
+    void this.store("page");
+    void this.store(scope);
+    this.changed();
+  }
+
+  /** Forgets every choice covering the element: back to the automatic detection for it. */
+  automatic(element: Element): void {
+    this.remember();
+    this.drop("page", [element]);
+    this.drop("site", [element]);
+    void this.store("page");
+    void this.store("site");
+    this.changed();
+  }
+
+  /** Forgets every choice for the page, or for the site. */
+  clear(scope: Scope): void {
+    this.remember();
+    this.saved[scope].rules = [];
+    void this.store(scope);
+    this.changed();
+  }
+
+  undo(): void {
+    const before = this.history.pop();
+    if (!before) return;
+    this.saved.page.rules = before.page;
+    this.saved.site.rules = before.site;
+    void this.store("page");
+    void this.store("site");
+    this.changed();
   }
 
   destroy(): void {
     chrome.storage?.onChanged.removeListener(this.onStorage); // (gone if the extension was removed)
   }
 
-  private store(): Promise<void> {
-    if (this.count === 0) return chrome.storage.local.remove(this.key);
-    this.saved.used = Date.now();
-    return chrome.storage.local.set({ [this.key]: this.saved });
+  private remember(): void {
+    this.history.push({ page: [...this.saved.page.rules], site: [...this.saved.site.rules] });
+    if (this.history.length > 50) this.history.shift();
+  }
+
+  /** Removes the choices (of one scope) that cover any of these elements. */
+  private drop(scope: Scope, elements: Element[]): void {
+    this.saved[scope].rules = this.saved[scope].rules
+      .filter((rule) => !findAll(rule.selector, rule.all, rule.text).some((found) => elements.includes(found)));
+  }
+
+  private store(scope: Scope): Promise<void> {
+    if (this.count(scope) === 0) return chrome.storage.local.remove(this.keys[scope]);
+    this.saved[scope].used = Date.now();
+    return chrome.storage.local.set({ [this.keys[scope]]: this.saved[scope] });
   }
 }
 
@@ -106,55 +160,75 @@ const STYLE = `
   .box { position: fixed; box-sizing: border-box; pointer-events: none; }
   .terrain { border: 2px solid rgba(120, 220, 140, 0.9); background: rgba(120, 220, 140, 0.12); }
   .excluded { border: 2px dashed rgba(240, 110, 110, 0.9); background: rgba(240, 110, 110, 0.08); }
+  .target { border: 2px solid rgba(255, 210, 90, 0.95); background: rgba(255, 210, 90, 0.15); }
   .hover { border: 2px dashed #fff; box-shadow: 0 0 0 1px #000; }
   .round { border-radius: 50%; }
-  .bar {
-    position: fixed; top: 10px; left: 50%; transform: translateX(-50%);
-    display: flex; gap: 8px; align-items: center; padding: 6px 10px;
-    color: #e6e6eb; background: rgba(8, 8, 10, 0.92); border: 1px solid #6e6c78; border-radius: 3px;
-    font: 11px Arial, Helvetica, sans-serif; letter-spacing: 0.06em; pointer-events: auto;
-    z-index: 2147483647; flex-wrap: wrap; justify-content: center; max-width: calc(100vw - 40px);
+  .bar, .menu {
+    position: fixed; color: #e6e6eb; background: rgba(8, 8, 10, 0.94); border: 1px solid #6e6c78;
+    border-radius: 3px; font: 11px/1.4 Arial, Helvetica, sans-serif; letter-spacing: 0.06em;
+    pointer-events: auto; z-index: 2147483647;
   }
-  .bar b { letter-spacing: 0.1em; text-transform: uppercase; }
-  .bar span { color: #8d8b96; }
-  .bar button {
+  .bar {
+    left: 50%; transform: translateX(-50%); display: flex; gap: 8px; align-items: center; padding: 6px 10px;
+    flex-wrap: wrap; justify-content: center; max-width: calc(100vw - 40px);
+  }
+  .bar.top { top: 10px; }
+  .bar.bottom { bottom: 10px; }
+  .bar b, .menu b { letter-spacing: 0.1em; text-transform: uppercase; }
+  .bar span, .menu .note { color: #8d8b96; }
+  .menu { display: grid; gap: 7px; padding: 9px 10px; width: max-content; max-width: 300px; }
+  .menu[hidden] { display: none; }
+  .menu .row { display: flex; gap: 6px; flex-wrap: wrap; }
+  button {
     height: 20px; padding: 0 7px; color: #e6e6eb; background: transparent; border: 1px solid #6e6c78;
     border-radius: 3px; font: inherit; letter-spacing: 0.1em; text-transform: uppercase; cursor: pointer;
   }
-  .bar button:hover { border-color: #fff; }
-  .bar button:active { color: #000; background: #fff; }
+  button:hover:not(:disabled) { border-color: #fff; }
+  button:active:not(:disabled) { color: #000; background: #fff; }
+  button:disabled { color: #6e6c78; border-color: rgba(110, 108, 120, 0.5); cursor: default; }
+  button[aria-pressed="true"] { color: #000; background: #e6e6eb; border-color: #e6e6eb; }
 `;
 
 /**
  * The editing mode: outlines the terrain (green) and what you've ruled out
- * (red), highlights the box under the pointer, and switches it on click.
- * Arrow up/down pick the hovered box's parent/child; Escape (or Done) ends it.
- * "Clear all" switches all terrain off for this visit (nothing saved), so you
- * can click on just the boxes you want; "Reset page" goes back to automatic.
+ * (red), highlights the box under the pointer, and opens a menu of choices for
+ * it on click (Shift+click just switches it, on this page). Arrow up picks the
+ * hovered box's parent, arrow down a box behind it; Alt+click uses the page as
+ * usual; Escape (or Done) ends it. "Hide all" switches all terrain off for this
+ * visit (nothing saved), so you can switch on just the boxes you want.
  */
 export class TerrainEditor {
   /** Everything the editor draws; leave it out of terrain and picking. */
   readonly host = document.createElement("div");
   active = false;
   /**
-   * After "Clear all": the only terrain left, the boxes you've clicked on since
-   * (null: the usual automatic terrain). Lasts until the page is reloaded.
+   * After "Hide all": the only terrain left, the boxes you've switched on
+   * since (null: the usual automatic terrain). Lasts until the page is reloaded.
    */
   kept: Set<Element> | null = null;
 
   private readonly layer: HTMLDivElement;
   private readonly hoverBox: HTMLDivElement;
   private readonly pool: HTMLDivElement[] = [];
+  private readonly bar: HTMLDivElement;
   private readonly hint: HTMLSpanElement;
-  /** The element under the pointer, and how many levels up from it the pick is. */
-  private under: Element | null = null;
-  private up = 0;
+  private readonly undoButton: HTMLButtonElement;
+  private readonly resetPage: HTMLButtonElement;
+  private readonly resetSite: HTMLButtonElement;
+  private readonly menu: HTMLDivElement;
+  /** What's under the pointer, front to back, and how far the pick is from the front one: up (parents) or down (behind). */
+  private stack: Element[] = [];
+  private level = 0;
   private picked: Element | null = null;
-  /** The change count the bar shows (it can change elsewhere: the popup's "Clear terrain"). */
-  private shownCount = -1;
+  /** The box the open menu is for, and the menu's choices (each menu starts at this box, this page). */
+  private menuFor: Element | null = null;
+  private all = false;
+  private site = false;
+  /** What the hint shows, to update it when that changes (also elsewhere: the popup's "Clear terrain"). */
+  private shown = "";
 
   constructor(
-    private readonly overrides: PageOverrides,
+    private readonly rules: TerrainRules,
     /** Call after a change, to look for terrain again right away. */
     private readonly changed: () => void,
   ) {
@@ -166,34 +240,37 @@ export class TerrainEditor {
     this.hoverBox = document.createElement("div");
     this.hoverBox.className = "box hover";
 
-    const bar = document.createElement("div");
-    bar.className = "bar";
+    const button = (text: string, title: string, onClick: () => void) => {
+      const b = document.createElement("button");
+      b.textContent = text;
+      b.title = title;
+      b.addEventListener("click", onClick);
+      return b;
+    };
+    this.bar = document.createElement("div");
+    this.bar.className = "bar top";
     const title = document.createElement("b");
     title.textContent = "Terrain editor";
     this.hint = document.createElement("span");
-    const reset = document.createElement("button");
-    reset.textContent = "Reset page";
-    reset.title = "Forget your changes on this page and go back to the automatic terrain";
-    reset.addEventListener("click", () => {
-      this.overrides.clear();
-      this.kept = null;
-      this.changed();
-      this.updateHint();
-    });
-    const done = document.createElement("button");
-    done.textContent = "Done";
-    done.addEventListener("click", () => this.setActive(false));
-    const clearAll = document.createElement("button");
-    clearAll.textContent = "Clear all";
-    clearAll.title = "Switch off all terrain on this page until it's reloaded (nothing is saved)";
-    clearAll.addEventListener("click", () => {
+    this.undoButton = button("Undo", "Undo your last change (Ctrl+Z)", () => this.undo());
+    const hideAll = button("Hide all", "Switch off all terrain until the page is reloaded (not saved): then switch on just the boxes you want", () => {
       this.kept = new Set();
       this.changed();
-      this.updateHint();
     });
-    bar.append(title, this.hint, clearAll, reset, done);
+    this.resetPage = button("Reset page", "Forget your choices for this page", () => this.rules.clear("page"));
+    this.resetSite = button("Reset site", `Forget your choices for all of ${location.hostname}`, () => this.rules.clear("site"));
+    const move = button("⇅", "Move this bar to the other edge of the window", () => {
+      this.bar.classList.toggle("top");
+      this.bar.classList.toggle("bottom");
+    });
+    const done = button("Done", "Finish editing (Esc)", () => this.setActive(false));
+    this.bar.append(title, this.hint, this.undoButton, hideAll, this.resetPage, this.resetSite, move, done);
 
-    this.layer.append(this.hoverBox, bar);
+    this.menu = document.createElement("div");
+    this.menu.className = "menu";
+    this.menu.hidden = true;
+
+    this.layer.append(this.hoverBox, this.bar, this.menu);
     root.append(style, this.layer);
     this.host.style.display = "none";
     (document.body ?? document.documentElement).appendChild(this.host);
@@ -202,47 +279,59 @@ export class TerrainEditor {
   setActive(active: boolean): void {
     this.active = active;
     this.host.style.display = active ? "" : "none";
-    this.under = this.picked = null;
-    this.updateHint();
+    this.stack = [];
+    this.picked = null;
+    this.closeMenu();
   }
 
-  /** Is the event on the editor's own bar? */
+  /** Is the event on the editor's own bar or menu? */
   owns(event: Event): boolean {
     return event.composedPath().includes(this.host);
   }
 
-  /** The pointer moved: find the box under it. */
+  /** Escape: closes the menu, else ends editing. */
+  escape(): void {
+    if (this.menuFor) this.closeMenu();
+    else this.setActive(false);
+  }
+
+  undo(): void {
+    this.rules.undo();
+    this.closeMenu();
+  }
+
+  /** The pointer moved: find the boxes under it (front to back). */
   hover(x: number, y: number): void {
-    const element = document.elementFromPoint(x, y);
-    const under = element && element !== this.host && element !== document.documentElement && element !== document.body
-      ? element : null;
-    if (under !== this.under) {
-      this.under = under;
-      this.up = 0;
-    }
+    if (this.menuFor) return; // (the pick stays put while its menu is open)
+    const stack = document.elementsFromPoint(x, y).filter((element) =>
+      element !== this.host && element !== document.documentElement && element !== document.body);
+    if (stack[0] !== this.stack[0]) this.level = 0;
+    this.stack = stack;
   }
 
-  /** Arrow keys: pick a bigger (parent) or smaller (child) box than the one under the pointer. */
+  /** Arrow keys: pick a bigger box (the parent) or one behind (under an overlay, say). */
   climb(levels: number): void {
-    this.up = Math.max(0, this.up + levels);
+    if (this.menuFor) return;
+    this.level = Math.max(1 - this.stack.length, this.level + levels);
   }
 
-  /** Switches the picked box; `terrain` is the current terrain, to know which way. */
-  toggle(terrain: TerrainElement[]): void {
+  /** A click on the page: the menu for the picked box (Shift: switch it at once, on this page). */
+  click(terrain: TerrainElement[], x: number, y: number, quick: boolean): void {
+    if (this.menuFor) {
+      this.closeMenu(); // (a click away from the menu closes it)
+      return;
+    }
     const element = this.picked;
     if (!element) return;
-    const makeTerrain = !terrain.some((entry) => entry.element === element);
-    this.overrides.set(element, makeTerrain);
-    if (makeTerrain) this.kept?.add(element);
-    else this.kept?.delete(element);
-    this.changed();
-    this.updateHint();
+    const isTerrain = terrain.some((entry) => entry.element === element);
+    if (quick) this.choose(element, !isTerrain, false, false);
+    else this.openMenu(element, isTerrain, x, y);
   }
 
   /** Every frame while editing: redraw the outlines. */
-  frame(terrain: TerrainElement[], excluded: Iterable<Element>): void {
+  frame(terrain: TerrainElement[], overrides: TerrainOverrides & { applied: number }): void {
     if (!this.active) return;
-    if (this.shownCount !== this.overrides.count) this.updateHint();
+    this.updateBar(overrides.applied);
     let used = 0;
     const place = (element: Element, className: string, round: boolean) => {
       const r = element.getBoundingClientRect();
@@ -258,13 +347,21 @@ export class TerrainEditor {
       box.style.cssText = `left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px`;
     };
     for (const { element, round } of terrain) place(element, "terrain", round);
-    for (const element of excluded) place(element, "excluded", false);
+    for (const element of overrides.exclude) place(element, "excluded", false);
+    // With the menu open: the boxes its choice would cover.
+    if (this.menuFor) for (const element of this.rules.targets(this.menuFor, this.all)) place(element, "target", false);
     for (let k = used; k < this.pool.length; k++) this.pool[k].style.cssText = "display:none";
 
-    // The pick: the element under the pointer, or a parent of it (arrow up).
-    let picked = this.under;
-    for (let k = 0; k < this.up && picked?.parentElement && picked.parentElement !== document.body; k++)
-      picked = picked.parentElement;
+    // The pick: the front box under the pointer, a parent of it (up) or one behind it (down).
+    let picked: Element | null = this.menuFor;
+    if (!picked) {
+      if (this.level < 0) picked = this.stack[-this.level] ?? null;
+      else {
+        picked = this.stack[0] ?? null;
+        for (let k = 0; k < this.level && picked?.parentElement && picked.parentElement !== document.body; k++)
+          picked = picked.parentElement;
+      }
+    }
     this.picked = picked?.isConnected ? picked : null;
     if (this.picked) {
       const r = this.picked.getBoundingClientRect();
@@ -278,10 +375,108 @@ export class TerrainEditor {
     this.host.remove();
   }
 
-  private updateHint(): void {
-    const changes = (this.shownCount = this.overrides.count);
-    this.hint.textContent = `Click a box to switch it · ↑/↓ bigger/smaller box · Esc to finish${
-      changes ? ` · ${changes} change${changes === 1 ? "" : "s"} on this page` : ""}${
-      this.kept ? " · cleared until reload" : ""}`;
+  /** Makes the choice, and keeps a box switched on after "Hide all". */
+  private choose(element: Element, terrain: boolean, all: boolean, site: boolean): void {
+    this.rules.set(element, terrain, all, site ? "site" : "page");
+    for (const target of this.rules.targets(element, all)) {
+      if (terrain) this.kept?.add(target);
+      else this.kept?.delete(target);
+    }
+    this.closeMenu();
+  }
+
+  /** The choices for a box: terrain or not or automatic, for it or all like it, on this page or the site. */
+  private openMenu(element: Element, isTerrain: boolean, x: number, y: number): void {
+    this.menuFor = element;
+    // (Always from the narrowest: a choice for every box, or the whole site, is a deliberate click.)
+    this.all = false;
+    this.site = false;
+    const render = () => {
+      const button = (text: string, title: string, onClick: () => void, pressed?: boolean) => {
+        const b = document.createElement("button");
+        b.textContent = text;
+        b.title = title;
+        if (pressed !== undefined) b.setAttribute("aria-pressed", String(pressed));
+        b.addEventListener("click", onClick);
+        return b;
+      };
+      const row = (...children: Node[]) => {
+        const div = document.createElement("div");
+        div.className = "row";
+        div.append(...children);
+        return div;
+      };
+      const covered = this.rules.chosenWith(element).size;
+      const chosen = covered > 0;
+      const state = document.createElement("div");
+      const name = document.createElement("b");
+      name.textContent = isTerrain ? "Terrain" : "Not terrain";
+      const how = document.createElement("span");
+      how.className = "note";
+      how.textContent = chosen ? " (your choice)" : " (automatic)";
+      state.append(name, how);
+
+      const alike = this.rules.targets(element, true).length;
+      const which = row(
+        button("This box", "Just this box", () => {
+          this.all = false;
+          render();
+        }, !this.all),
+        button(`All ${alike} like it`, "Every box like this one (shown in yellow), also ones that appear later", () => {
+          this.all = true;
+          render();
+        }, this.all),
+      );
+      const where = row(
+        button("This page", "Only on this page", () => {
+          this.site = false;
+          render();
+        }, !this.site),
+        button(`All of ${location.hostname}`, "On every page of this site", () => {
+          this.site = true;
+          render();
+        }, this.site),
+      );
+      const actions = row(
+        button("Terrain", "Slugcats walk on it", () => this.choose(element, true, this.all, this.site)),
+        button("Not terrain", "Slugcats pass through it", () => this.choose(element, false, this.all, this.site)),
+        button(covered > 1 ? `Automatic (all ${covered})` : "Automatic",
+          covered > 1
+            ? `Forget your choices for this box: back to the automatic detection. One of them is for every box like it, so all ${covered} go back to automatic`
+            : "Forget your choices for this box: back to the automatic detection", () => {
+          this.rules.automatic(element);
+          this.kept?.delete(element);
+          this.closeMenu();
+        }),
+      );
+      actions.lastElementChild!.toggleAttribute("disabled", !chosen);
+      this.menu.replaceChildren(state, which, where, actions);
+    };
+    render();
+    this.menu.hidden = false;
+    // Next to the pointer, kept inside the window.
+    const width = this.menu.offsetWidth, height = this.menu.offsetHeight;
+    this.menu.style.left = `${Math.max(8, Math.min(x + 12, window.innerWidth - width - 8))}px`;
+    this.menu.style.top = `${Math.max(8, Math.min(y + 12, window.innerHeight - height - 8))}px`;
+  }
+
+  private closeMenu(): void {
+    this.menuFor = null;
+    this.menu.hidden = true;
+  }
+
+  private updateBar(applied: number): void {
+    const page = this.rules.count("page"), site = this.rules.count("site");
+    const key = [applied, page, site, this.kept !== null, this.rules.canUndo].join();
+    if (key === this.shown) return;
+    this.shown = key;
+    this.hint.textContent = [
+      "Click a box for choices · Shift+click switches it · ↑/↓ bigger / behind · Alt+click uses the page",
+      applied ? `${applied} of your choices apply here` : "",
+      this.kept ? "all terrain hidden until reload" : "",
+    ].filter(Boolean).join(" · ");
+    this.undoButton.disabled = !this.rules.canUndo;
+    this.resetPage.disabled = page === 0;
+    this.resetSite.hidden = site === 0;
   }
 }

@@ -182,7 +182,7 @@ async function main(): Promise<void> {
   const showTerrainEdits = async () => {
     const pages = await countTerrainEdits();
     clearTerrain.textContent = `Clear terrain (${pages})`;
-    clearTerrain.title = `Forget your terrain edits on ${pages === 1 ? "1 page" : `all ${pages} pages`}`;
+    clearTerrain.title = `Forget your terrain choices on ${pages === 1 ? "1 page or site" : `all ${pages} pages and sites`}`;
     clearTerrain.disabled = pages === 0;
   };
   clearTerrain.addEventListener("click", async () => {
