@@ -16,6 +16,9 @@ export type Scope = "page" | "like" | "site";
 const SCOPES: Scope[] = ["site", "like", "page"];
 const empty = (): SavedEdits => ({ rules: [], used: 0 });
 
+/** What the choices make of the page (TerrainRules.resolve): the boxes made terrain or not, and how many choices find anything here. */
+export type ResolvedTerrain = TerrainOverrides & { applied: number };
+
 /** The terrain choices that apply on this page: the site's, then pages like it, then the page's own (saved in the extension's storage). */
 export class TerrainRules {
   private saved: Record<Scope, SavedEdits> = { page: empty(), like: empty(), site: empty() };
@@ -59,7 +62,7 @@ export class TerrainRules {
   }
 
   /** Every choice, the broadest first (a later one wins). */
-  private get all(): TerrainRule[] {
+  private get everyRule(): TerrainRule[] {
     return SCOPES.flatMap((scope) => this.saved[scope].rules);
   }
 
@@ -68,10 +71,10 @@ export class TerrainRules {
    * not (a later choice wins over an earlier one, and a narrower scope's over
    * a broader one's), and how many of the choices find anything here.
    */
-  resolve(): TerrainOverrides & { applied: number } {
+  resolve(): ResolvedTerrain {
     const state = new Map<Element, boolean>();
     let applied = 0;
-    for (const rule of this.all) {
+    for (const rule of this.everyRule) {
       const found = findAll(rule.selector, rule.all, rule.text);
       if (found.length > 0) applied++;
       for (const element of found) state.set(element, rule.terrain);
@@ -92,7 +95,7 @@ export class TerrainRules {
    */
   chosenWith(element: Element): Set<Element> {
     const covered = new Set<Element>();
-    for (const rule of this.all) {
+    for (const rule of this.everyRule) {
       const found = findAll(rule.selector, rule.all, rule.text);
       if (found.includes(element)) for (const other of found) covered.add(other);
     }
@@ -235,6 +238,8 @@ export class TerrainEditor {
   /** The box the open menu is for, and the menu's choices (each menu starts at this box, this page). */
   private menuFor: Element | null = null;
   private all = false;
+  /** The boxes the open menu's choice would cover (outlined in yellow). */
+  private menuTargets: Element[] = [];
   private where: Scope = "page";
   /** What the hint shows, to update it when that changes (also elsewhere: the popup's "Clear terrain"). */
   private shown = "";
@@ -342,7 +347,7 @@ export class TerrainEditor {
   }
 
   /** Every frame while editing: redraw the outlines. */
-  frame(terrain: TerrainElement[], overrides: TerrainOverrides & { applied: number }): void {
+  frame(terrain: TerrainElement[], overrides: ResolvedTerrain): void {
     if (!this.active) return;
     this.updateBar(overrides.applied);
     let used = 0;
@@ -362,7 +367,7 @@ export class TerrainEditor {
     for (const { element, round } of terrain) place(element, "terrain", round);
     for (const element of overrides.exclude) place(element, "excluded", false);
     // With the menu open: the boxes its choice would cover.
-    if (this.menuFor) for (const element of this.rules.targets(this.menuFor, this.all)) place(element, "target", false);
+    if (this.menuFor) for (const element of this.menuTargets) place(element, "target", false);
     for (let k = used; k < this.pool.length; k++) this.pool[k].style.cssText = "display:none";
 
     // The pick: the front box under the pointer, a parent of it (up) or one behind it (down).
@@ -414,6 +419,7 @@ export class TerrainEditor {
         div.append(...children);
         return div;
       };
+      this.menuTargets = this.rules.targets(element, this.all);
       const covered = this.rules.chosenWith(element).size;
       const chosen = covered > 0;
       const state = document.createElement("div");
@@ -476,6 +482,7 @@ export class TerrainEditor {
 
   private closeMenu(): void {
     this.menuFor = null;
+    this.menuTargets = [];
     this.menu.hidden = true;
   }
 

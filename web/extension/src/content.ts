@@ -15,10 +15,10 @@ import { pushRoundTerrain, type KeyedSlugcat, type TerrainElement } from "../../
 import type { SlugcatApi } from "../../site/src/slugcat/runtime";
 import { SoundPlayer } from "../../site/src/slugcat/sound";
 import type { FromFrame, ToFrame } from "./protocol";
-import { TerrainEditor, TerrainRules } from "./editor";
+import { TerrainEditor, TerrainRules, type ResolvedTerrain } from "./editor";
 import { startHandoff } from "./handoff";
 import { extensionAlive, loadSettings } from "./settings";
-import { findPageTerrain, isRound, type TerrainOverrides } from "./terrain";
+import { findPageTerrain, isRound } from "./terrain";
 
 /**
  * What the popup asks for; it sets this right before injecting the script.
@@ -172,7 +172,7 @@ function start(command: ContentCommand): Running {
     if (e.key === "Escape") editor.escape();
     else if (e.key === "ArrowUp") editor.climb(1);
     else if (e.key === "ArrowDown") editor.climb(-1);
-    else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") editor.undo();
+    else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !isEditable(e.target)) editor.undo();
     else return;
     e.preventDefault();
     e.stopImmediatePropagation();
@@ -182,7 +182,7 @@ function start(command: ContentCommand): Running {
   const ids = new WeakMap<Element, number>();
   let nextId = 1;
   let elements: TerrainElement[] = [];
-  let resolved: TerrainOverrides & { applied: number } = { include: new Set(), exclude: new Set(), applied: 0 };
+  let resolved: ResolvedTerrain = { include: new Set(), exclude: new Set(), applied: 0 };
   let frame = 0;
 
   // Hand-off between tabs: carry on from where the Slugcats were in the tab you
@@ -294,6 +294,13 @@ function start(command: ContentCommand): Running {
     editTerrain: () => editor.setActive(true),
     stop,
   };
+}
+
+/** Whether the target is a text box or other editable thing (where keys belong to the page). */
+function isEditable(target: EventTarget | null): boolean {
+  return target instanceof HTMLElement &&
+    (target.isContentEditable || target instanceof HTMLTextAreaElement ||
+      (target instanceof HTMLInputElement && !["button", "checkbox", "radio", "submit", "reset"].includes(target.type)));
 }
 
 /** Just these elements (the ones chosen as terrain) as terrain, in document order (later ones paint on top). */
