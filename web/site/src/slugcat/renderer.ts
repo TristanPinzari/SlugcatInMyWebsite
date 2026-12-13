@@ -211,16 +211,59 @@ function drawTexturedTail(
  * covers it in the game). Clip regions can only be intersected, so this
  * intersects "everything except rectangle k" for each k. `holes` is flat
  * [x, y, width, height, ...] in viewport CSS pixels.
+ *
+ * Only the rectangles that overlap `area` (what's drawn under the clip, in
+ * device pixels; null: unknown) are cut out: a clip per terrain element on
+ * the page, every frame, made Firefox slow to a crawl while a spear was stuck
+ * in something, and the others can't hide any of it anyway.
  */
-function clipOutTerrain(ctx: CanvasRenderingContext2D, holes: ArrayLike<number>, dpr: number): void {
+function clipOutTerrain(ctx: CanvasRenderingContext2D, holes: ArrayLike<number>, dpr: number, area: Bounds | null): void {
   const { width, height } = ctx.canvas;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   for (let k = 0; k + 3 < holes.length; k += 4) {
+    const x = holes[k] * dpr, y = holes[k + 1] * dpr, w = holes[k + 2] * dpr, h = holes[k + 3] * dpr;
+    if (area && (x > area.right || x + w < area.left || y > area.bottom || y + h < area.top)) continue;
     ctx.beginPath();
     ctx.rect(0, 0, width, height);
-    ctx.rect(holes[k] * dpr, holes[k + 1] * dpr, holes[k + 2] * dpr, holes[k + 3] * dpr);
+    ctx.rect(x, y, w, h);
     ctx.clip("evenodd");
   }
+}
+
+interface Bounds { left: number; top: number; right: number; bottom: number }
+
+/**
+ * Where the commands from `i` up to the next EMBED off draw, in device pixels
+ * (a little generous), given the pet's transform; null for commands this
+ * doesn't measure (everything is clipped then, as before).
+ */
+function embeddedArea(data: ArrayLike<number>, i: number, end: number, scale: number, offsetX: number, offsetY: number): Bounds | null {
+  let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+  const add = (x: number, y: number, radius: number) => {
+    const x0 = (x - radius) * scale + offsetX, x1 = (x + radius) * scale + offsetX;
+    const y0 = (y - radius) * scale + offsetY, y1 = (y + radius) * scale + offsetY;
+    left = Math.min(left, x0, x1); right = Math.max(right, x0, x1);
+    top = Math.min(top, y0, y1); bottom = Math.max(bottom, y0, y1);
+  };
+  while (i < end) {
+    const op = data[i++];
+    if (op === EMBED) break;
+    if (op === SPRITE) {
+      // atlas, fx, fy, fw, fh, x, y, rotation, sx, sy, lx, ly, argb: any rotation fits in the farthest corner's distance.
+      const fw = data[i + 3], fh = data[i + 4], x = data[i + 5], y = data[i + 6];
+      const sx = Math.abs(data[i + 8]), sy = Math.abs(data[i + 9]), lx = data[i + 10], ly = data[i + 11];
+      const far = Math.hypot(Math.max(Math.abs(lx), Math.abs(lx + fw)), Math.max(Math.abs(ly), Math.abs(ly + fh)));
+      add(x, y, far * Math.max(sx, sy) + 1);
+      i += 13;
+    } else if (op === POLYLINE) {
+      const lineWidth = data[i + 1], n = data[i + 2];
+      for (let p = 0; p < n; p++) add(data[i + 3 + p * 2], data[i + 4 + p * 2], lineWidth + 1);
+      i += 3 + n * 2;
+    } else {
+      return null;
+    }
+  }
+  return left <= right ? { left, top, right, bottom } : null;
 }
 
 /**
@@ -320,7 +363,7 @@ export function renderFrame(
           const on = data[i++] === 1;
           if (on && !embedded) {
             ctx.save();
-            clipOutTerrain(ctx, terrain, dpr);
+            clipOutTerrain(ctx, terrain, dpr, embeddedArea(data, i, end, scale, offsetX, offsetY));
           } else if (!on && embedded) {
             ctx.restore();
           }
