@@ -15,18 +15,30 @@ export type Scope = "page" | "like" | "site";
 /** From the broadest to the narrowest: a narrower one's choices win. */
 const SCOPES: Scope[] = ["site", "like", "page"];
 const empty = (): SavedEdits => ({ rules: [], used: 0 });
+const here = (): string => location.origin + location.pathname;
+const keysFor = (): Record<Scope, string> => ({ page: pageKey(location), like: likeKey(location), site: siteKey(location) });
 
-/** What the choices make of the page (TerrainRules.resolve): the boxes made terrain or not, and how many choices find anything here. */
-export type ResolvedTerrain = TerrainOverrides & { applied: number };
+/**
+ * What the choices make of the page (TerrainRules.resolve): the boxes made
+ * terrain or not, how many choices find anything here, and whether "Hide all"
+ * applies (no automatic terrain, only the boxes chosen as terrain).
+ */
+export type ResolvedTerrain = TerrainOverrides & { applied: number; hideAutomatic: boolean };
+/** The choices of every scope at one moment (for Undo). */
+type Snapshot = Record<Scope, Pick<SavedEdits, "rules" | "hideAutomatic">>;
 
 /** The terrain choices that apply on this page: the site's, then pages like it, then the page's own (saved in the extension's storage). */
 export class TerrainRules {
   private saved: Record<Scope, SavedEdits> = { page: empty(), like: empty(), site: empty() };
-  private readonly keys: Record<Scope, string> = { page: pageKey(location), like: likeKey(location), site: siteKey(location) };
-  /** Whether "pages like this" means more than this page (some part of its address changes between such pages). */
-  readonly hasLike = pathPattern(location.pathname) !== location.pathname;
-  /** Earlier choices, for Undo (this visit only). */
-  private readonly history: Array<Record<Scope, TerrainRule[]>> = [];
+  /**
+   * The page the choices are for, and where they're saved. Sites that are one
+   * app (Discord, YouTube) change the address without loading a new page, so
+   * this follows the address (resolve) rather than reading it once.
+   */
+  private place = here();
+  private keys = keysFor();
+  /** Earlier choices, for Undo (this page only). */
+  private history: Snapshot[] = [];
   private readonly onStorage: (changes: Record<string, chrome.storage.StorageChange>, area: string) => void;
 
   /** `changed` is called when the choices change, here or elsewhere (the popup's "Clear terrain"). */
@@ -43,8 +55,15 @@ export class TerrainRules {
     chrome.storage.onChanged.addListener(this.onStorage);
   }
 
+  /** Whether "pages like this" means more than this page (some part of its address changes between such pages). */
+  get hasLike(): boolean {
+    return pathPattern(location.pathname) !== location.pathname;
+  }
+
   async load(): Promise<void> {
+    const place = this.place;
     const stored = await chrome.storage.local.get(SCOPES.map((scope) => this.keys[scope]));
+    if (place !== this.place) return; // (the address changed meanwhile: the new page's load counts)
     for (const scope of SCOPES) {
       if (stored[this.keys[scope]] === undefined) continue;
       this.saved[scope] = readEdits(stored[this.keys[scope]]);
@@ -52,9 +71,14 @@ export class TerrainRules {
     }
   }
 
-  /** How many choices are saved for this page, pages like it, or its site. */
+  /** How many choices are saved for this page, pages like it, or its site ("Hide all" counts as one). */
   count(scope: Scope): number {
-    return this.saved[scope].rules.length;
+    return this.saved[scope].rules.length + (this.saved[scope].hideAutomatic ? 1 : 0);
+  }
+
+  /** Where "Hide all" was chosen for this page (the narrowest), if anywhere. */
+  get hiddenIn(): Scope | undefined {
+    return [...SCOPES].reverse().find((scope) => this.saved[scope].hideAutomatic);
   }
 
   get canUndo(): boolean {
@@ -72,6 +96,7 @@ export class TerrainRules {
    * a broader one's), and how many of the choices find anything here.
    */
   resolve(): ResolvedTerrain {
+    this.follow();
     const state = new Map<Element, boolean>();
     let applied = 0;
     for (const rule of this.everyRule) {
@@ -81,7 +106,7 @@ export class TerrainRules {
     }
     const include = new Set<Element>(), exclude = new Set<Element>();
     for (const [element, terrain] of state) (terrain ? include : exclude).add(element);
-    return { include, exclude, applied };
+    return { include, exclude, applied, hideAutomatic: this.hiddenIn !== undefined };
   }
 
   /** The boxes a choice for this one would cover: just it, or every box like it. */
@@ -127,10 +152,30 @@ export class TerrainRules {
     this.changed();
   }
 
+  /** "Hide all": no automatic terrain on this page, pages like it or the whole site, only the boxes chosen as terrain. */
+  hideAutomatic(scope: Scope): void {
+    this.remember();
+    this.saved[scope].hideAutomatic = true;
+    void this.store(scope);
+    this.changed();
+  }
+
+  /** Brings the automatic terrain back here: forgets "Hide all" wherever it was chosen for this page. */
+  showAutomatic(): void {
+    this.remember();
+    for (const scope of SCOPES) {
+      if (!this.saved[scope].hideAutomatic) continue;
+      delete this.saved[scope].hideAutomatic;
+      void this.store(scope);
+    }
+    this.changed();
+  }
+
   /** Forgets every choice for the page, for pages like it, or for the site. */
   clear(scope: Scope): void {
     this.remember();
     this.saved[scope].rules = [];
+    delete this.saved[scope].hideAutomatic;
     void this.store(scope);
     this.changed();
   }
@@ -139,7 +184,9 @@ export class TerrainRules {
     const before = this.history.pop();
     if (!before) return;
     for (const scope of SCOPES) {
-      this.saved[scope].rules = before[scope];
+      this.saved[scope].rules = before[scope].rules;
+      if (before[scope].hideAutomatic) this.saved[scope].hideAutomatic = true;
+      else delete this.saved[scope].hideAutomatic;
       void this.store(scope);
     }
     this.changed();
@@ -149,8 +196,19 @@ export class TerrainRules {
     chrome.storage?.onChanged.removeListener(this.onStorage); // (gone if the extension was removed)
   }
 
+  /** If the address changed without a new page loading, switches to the new address's choices. */
+  private follow(): void {
+    if (here() === this.place) return;
+    this.place = here();
+    this.keys = keysFor();
+    this.saved = { page: empty(), like: empty(), site: empty() };
+    this.history = [];
+    void this.load().then(() => this.changed());
+  }
+
   private remember(): void {
-    this.history.push({ page: [...this.saved.page.rules], like: [...this.saved.like.rules], site: [...this.saved.site.rules] });
+    const snapshot = (scope: Scope) => ({ rules: [...this.saved[scope].rules], hideAutomatic: this.saved[scope].hideAutomatic });
+    this.history.push({ page: snapshot("page"), like: snapshot("like"), site: snapshot("site") });
     if (this.history.length > 50) this.history.shift();
   }
 
@@ -215,11 +273,6 @@ export class TerrainEditor {
   /** Everything the editor draws; leave it out of terrain and picking. */
   readonly host = document.createElement("div");
   active = false;
-  /**
-   * After "Hide all": no automatic terrain, only the boxes your Terrain choices
-   * find (new ones too, as they appear). Lasts until the page is reloaded.
-   */
-  hideAutomatic = false;
 
   private readonly layer: HTMLDivElement;
   private readonly hoverBox: HTMLDivElement;
@@ -227,6 +280,7 @@ export class TerrainEditor {
   private readonly bar: HTMLDivElement;
   private readonly hint: HTMLSpanElement;
   private readonly undoButton: HTMLButtonElement;
+  private readonly hideButton: HTMLButtonElement;
   private readonly resetPage: HTMLButtonElement;
   private readonly resetLike: HTMLButtonElement;
   private readonly resetSite: HTMLButtonElement;
@@ -270,19 +324,21 @@ export class TerrainEditor {
     title.textContent = "Terrain editor";
     this.hint = document.createElement("span");
     this.undoButton = button("Undo", "Undo your last change (Ctrl+Z)", () => this.undo());
-    const hideAll = button("Hide all", "Switch off the automatic terrain until the page is reloaded (not saved): only boxes you choose as Terrain are left", () => {
-      this.hideAutomatic = true;
-      this.changed();
+    this.hideButton = button("Hide all", "", () => {
+      if (this.rules.hiddenIn) {
+        this.rules.showAutomatic();
+        this.closeMenu();
+      } else this.openHideMenu();
     });
     this.resetPage = button("Reset page", "Forget your choices for this page", () => this.rules.clear("page"));
-    this.resetLike = button("Reset pages like this", `Forget your choices for pages like this one (${pathPattern(location.pathname)})`, () => this.rules.clear("like"));
+    this.resetLike = button("Reset pages like this", "", () => this.rules.clear("like")); // (its title follows the address: updateBar)
     this.resetSite = button("Reset site", `Forget your choices for all of ${location.hostname}`, () => this.rules.clear("site"));
     const move = button("⇅", "Move this bar to the other edge of the window", () => {
       this.bar.classList.toggle("top");
       this.bar.classList.toggle("bottom");
     });
     const done = button("Done", "Finish editing (Esc)", () => this.setActive(false));
-    this.bar.append(title, this.hint, this.undoButton, hideAll, this.resetPage, this.resetLike, this.resetSite, move, done);
+    this.bar.append(title, this.hint, this.undoButton, this.hideButton, this.resetPage, this.resetLike, this.resetSite, move, done);
 
     this.menu = document.createElement("div");
     this.menu.className = "menu";
@@ -309,7 +365,7 @@ export class TerrainEditor {
 
   /** Escape: closes the menu, else ends editing. */
   escape(): void {
-    if (this.menuFor) this.closeMenu();
+    if (!this.menu.hidden) this.closeMenu();
     else this.setActive(false);
   }
 
@@ -335,7 +391,7 @@ export class TerrainEditor {
 
   /** A click on the page: the menu for the picked box (Shift: switch it at once, on this page). */
   click(terrain: TerrainElement[], x: number, y: number, quick: boolean): void {
-    if (this.menuFor) {
+    if (!this.menu.hidden) {
       this.closeMenu(); // (a click away from the menu closes it)
       return;
     }
@@ -349,6 +405,7 @@ export class TerrainEditor {
   /** Every frame while editing: redraw the outlines. */
   frame(terrain: TerrainElement[], overrides: ResolvedTerrain): void {
     if (!this.active) return;
+    if (this.menuFor && !this.menuFor.isConnected) this.closeMenu(); // (its box is gone: another page of a one-app site, say)
     this.updateBar(overrides.applied);
     let used = 0;
     const place = (element: Element, className: string, round: boolean) => {
@@ -480,6 +537,43 @@ export class TerrainEditor {
     this.menu.style.top = `${Math.max(8, Math.min(y + 12, window.innerHeight - height - 8))}px`;
   }
 
+  /** Hide all's menu: where to hide the automatic terrain (saved, like a choice). */
+  private openHideMenu(): void {
+    const title = document.createElement("div");
+    const name = document.createElement("b");
+    name.textContent = "Hide all";
+    const note = document.createElement("div");
+    note.className = "note";
+    note.textContent = "No automatic terrain, only the boxes you choose as Terrain (new ones too, as they appear). Where?";
+    title.append(name, note);
+    const row = document.createElement("div");
+    row.className = "row";
+    const place = (scope: Scope, text: string, tip: string) => {
+      const b = document.createElement("button");
+      b.textContent = text;
+      b.title = tip;
+      b.addEventListener("click", () => {
+        this.rules.hideAutomatic(scope);
+        this.closeMenu();
+      });
+      return b;
+    };
+    row.append(
+      place("page", "This page", "Only on this page"),
+      ...(this.rules.hasLike
+        ? [place("like", "Pages like this", `On every page whose address is like this one's: ${location.hostname}${pathPattern(location.pathname)} (* is any)`)]
+        : []),
+      place("site", `All of ${location.hostname}`, "On every page of this site"),
+    );
+    this.menu.replaceChildren(title, row);
+    this.menu.hidden = false;
+    // Under (or over) the bar, in the middle.
+    const bar = this.bar.getBoundingClientRect();
+    const width = this.menu.offsetWidth, height = this.menu.offsetHeight;
+    this.menu.style.left = `${Math.max(8, (window.innerWidth - width) / 2)}px`;
+    this.menu.style.top = `${this.bar.classList.contains("top") ? bar.bottom + 6 : bar.top - height - 6}px`;
+  }
+
   private closeMenu(): void {
     this.menuFor = null;
     this.menuTargets = [];
@@ -488,15 +582,21 @@ export class TerrainEditor {
 
   private updateBar(applied: number): void {
     const page = this.rules.count("page"), like = this.rules.count("like"), site = this.rules.count("site");
-    const key = [applied, page, like, site, this.hideAutomatic, this.rules.canUndo].join();
+    const hidden = this.rules.hiddenIn;
+    const key = [applied, page, like, site, hidden, this.rules.canUndo, location.pathname].join();
     if (key === this.shown) return;
     this.shown = key;
+    this.resetLike.title = `Forget your choices for pages like this one (${pathPattern(location.pathname)})`;
     this.hint.textContent = [
       "Click a box for choices · Shift+click switches it · ↑/↓ bigger / behind · Alt+click uses the page",
       applied ? `${applied} of your choices apply here` : "",
-      this.hideAutomatic ? "automatic terrain hidden until reload" : "",
+      hidden ? `automatic terrain hidden (${{ page: "this page", like: "pages like this", site: "whole site" }[hidden]})` : "",
     ].filter(Boolean).join(" · ");
     this.undoButton.disabled = !this.rules.canUndo;
+    this.hideButton.textContent = hidden ? "Show automatic" : "Hide all";
+    this.hideButton.title = hidden
+      ? "Bring back the automatic terrain here (forgets Hide all for this page, and wherever else it was chosen for it: pages like it, the site)"
+      : "Switch off the automatic terrain, on this page, pages like it or the whole site (saved): only boxes you choose as Terrain are left";
     this.resetPage.disabled = page === 0;
     this.resetLike.hidden = like === 0;
     this.resetSite.hidden = site === 0;

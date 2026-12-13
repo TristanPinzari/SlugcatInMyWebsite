@@ -99,8 +99,9 @@ a feed, say), on **this page**, **pages like this** (every post page, where
 only an id and title change in the address; the menu shows the pattern) or the
 **whole site**. Shift+click just switches a box; ↑ picks a bigger box and ↓
 one behind (under an overlay); Alt+click uses the page as usual; Ctrl+Z
-undoes; **Hide all** switches the automatic terrain off until the page
-reloads, leaving just the boxes you choose as Terrain; Esc finishes.
+undoes; **Hide all** switches the automatic terrain off (on this page, pages
+like this or the whole site, saved like a choice), leaving just the boxes you
+choose as Terrain; Esc finishes.
 
 Choices are saved (`src/editor.ts`) by what tends to stay the same on a page,
 like boxes' classes and test ids, not their position, and one box among many

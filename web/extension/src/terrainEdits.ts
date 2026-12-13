@@ -29,6 +29,8 @@ export interface TerrainRule {
 export interface SavedEdits {
   /** In the order they were made: a later choice wins over an earlier one for the same box. */
   rules: TerrainRule[];
+  /** The editor's "Hide all": no automatic terrain, only the boxes chosen as terrain. */
+  hideAutomatic?: true;
   /** When the edits were last applied to the page (ms since 1970). */
   used: number;
 }
@@ -58,7 +60,7 @@ export function pathPattern(pathname: string): string {
 
 /** A stored value as SavedEdits (anything malformed becomes empty). */
 export function readEdits(value: unknown): SavedEdits {
-  const saved = value as { rules?: unknown; include?: unknown; exclude?: unknown; used?: unknown } | undefined;
+  const saved = value as { rules?: unknown; include?: unknown; exclude?: unknown; hideAutomatic?: unknown; used?: unknown } | undefined;
   const strings = (list: unknown) => (Array.isArray(list) ? list.filter((s): s is string => typeof s === "string") : []);
   const rules: TerrainRule[] = Array.isArray(saved?.rules)
     ? saved.rules.filter((rule): rule is TerrainRule =>
@@ -71,7 +73,11 @@ export function readEdits(value: unknown): SavedEdits {
       ...strings(saved?.exclude).map((selector) => ({ selector, terrain: false, all: false })),
       ...strings(saved?.include).map((selector) => ({ selector, terrain: true, all: false })),
     ];
-  return { rules, used: typeof saved?.used === "number" ? saved.used : Date.now() };
+  return {
+    rules,
+    ...(saved?.hideAutomatic === true ? { hideAutomatic: true as const } : {}),
+    used: typeof saved?.used === "number" ? saved.used : Date.now(),
+  };
 }
 
 async function allEdits(): Promise<Array<[string, SavedEdits]>> {

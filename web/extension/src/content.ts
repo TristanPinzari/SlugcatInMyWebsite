@@ -182,7 +182,7 @@ function start(command: ContentCommand): Running {
   const ids = new WeakMap<Element, number>();
   let nextId = 1;
   let elements: TerrainElement[] = [];
-  let resolved: ResolvedTerrain = { include: new Set(), exclude: new Set(), applied: 0 };
+  let resolved: ResolvedTerrain = { include: new Set(), exclude: new Set(), applied: 0, hideAutomatic: false };
   let frame = 0;
 
   // Hand-off between tabs: carry on from where the Slugcats were in the tab you
@@ -249,7 +249,7 @@ function start(command: ContentCommand): Running {
     }
     if (time >= nextScan) {
       resolved = overrides.resolve();
-      elements = editor.hideAutomatic
+      elements = resolved.hideAutomatic
         ? chosenTerrain(resolved.include) // after the editor's "Hide all"
         : findPageTerrain(new Set([iframe, editor.host]), resolved);
       nextScan = time + TERRAIN_RESCAN_MS;
