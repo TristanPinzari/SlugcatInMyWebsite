@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Slugcat In My Browser",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtUP6+A+gHjrQN5NLxbQC6Njzc3X5wc5w4FiUTzuqiX/gfjswlSvb72ht1w3OPSdwNwh+KPF8EoM4zrjawsK/CoyhclvCHYe8b5qXAZmJrSVsKEoebXoze7d5SvAskVJilTzcxN+qefQaUTSRKszq8C4/UV5bNYI4jlfa2Iu+xfn1hZQ9XWWsTQ/3f2GdZM9qyMIPEcfU8tuzOJSLbpSlJgVm8ppveu4fjbNXvjEuOF8Sui8R4ASCOVAthF9o3Mzg24+JraZudlcFcR52EBCF+sGil0fAPkCo/tIXyrY3VAex1L3Pm9ooWt7HkIYkcqivGMSz2x9zxi920NHuz3HGcQIDAQAB",
   "description": "Unofficial Rain World fan project: add Slugcats to the page you're on. They run, climb and jump on its boxes and images.",
   "permissions": ["activeTab", "scripting", "storage"],
