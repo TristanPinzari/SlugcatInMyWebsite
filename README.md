@@ -97,8 +97,9 @@ outlines the terrain on the page. Click a box to choose: **Terrain**, **Not
 terrain** or **Automatic**, for **this box** or **all like it** (every post in
 a feed, say), on **this page** or the **whole site**. Shift+click just switches
 a box; ↑ picks a bigger box and ↓ one behind (under an overlay); Alt+click uses
-the page as usual; Ctrl+Z undoes; **Hide all** switches all terrain off until
-the page reloads, to switch on just the boxes you want; Esc finishes.
+the page as usual; Ctrl+Z undoes; **Hide all** switches the automatic terrain
+off until the page reloads, leaving just the boxes you choose as Terrain; Esc
+finishes.
 
 Choices are saved (`src/editor.ts`) by what tends to stay the same on a page,
 like boxes' classes and test ids, not their position, and one box among many

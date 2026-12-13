@@ -194,18 +194,18 @@ const STYLE = `
  * (red), highlights the box under the pointer, and opens a menu of choices for
  * it on click (Shift+click just switches it, on this page). Arrow up picks the
  * hovered box's parent, arrow down a box behind it; Alt+click uses the page as
- * usual; Escape (or Done) ends it. "Hide all" switches all terrain off for this
- * visit (nothing saved), so you can switch on just the boxes you want.
+ * usual; Escape (or Done) ends it. "Hide all" switches the automatic terrain
+ * off for this visit (nothing saved), leaving just the boxes you choose as Terrain.
  */
 export class TerrainEditor {
   /** Everything the editor draws; leave it out of terrain and picking. */
   readonly host = document.createElement("div");
   active = false;
   /**
-   * After "Hide all": the only terrain left, the boxes you've switched on
-   * since (null: the usual automatic terrain). Lasts until the page is reloaded.
+   * After "Hide all": no automatic terrain, only the boxes your Terrain choices
+   * find (new ones too, as they appear). Lasts until the page is reloaded.
    */
-  kept: Set<Element> | null = null;
+  hideAutomatic = false;
 
   private readonly layer: HTMLDivElement;
   private readonly hoverBox: HTMLDivElement;
@@ -253,8 +253,8 @@ export class TerrainEditor {
     title.textContent = "Terrain editor";
     this.hint = document.createElement("span");
     this.undoButton = button("Undo", "Undo your last change (Ctrl+Z)", () => this.undo());
-    const hideAll = button("Hide all", "Switch off all terrain until the page is reloaded (not saved): then switch on just the boxes you want", () => {
-      this.kept = new Set();
+    const hideAll = button("Hide all", "Switch off the automatic terrain until the page is reloaded (not saved): only boxes you choose as Terrain are left", () => {
+      this.hideAutomatic = true;
       this.changed();
     });
     this.resetPage = button("Reset page", "Forget your choices for this page", () => this.rules.clear("page"));
@@ -375,13 +375,8 @@ export class TerrainEditor {
     this.host.remove();
   }
 
-  /** Makes the choice, and keeps a box switched on after "Hide all". */
   private choose(element: Element, terrain: boolean, all: boolean, site: boolean): void {
     this.rules.set(element, terrain, all, site ? "site" : "page");
-    for (const target of this.rules.targets(element, all)) {
-      if (terrain) this.kept?.add(target);
-      else this.kept?.delete(target);
-    }
     this.closeMenu();
   }
 
@@ -445,7 +440,6 @@ export class TerrainEditor {
             ? `Forget your choices for this box: back to the automatic detection. One of them is for every box like it, so all ${covered} go back to automatic`
             : "Forget your choices for this box: back to the automatic detection", () => {
           this.rules.automatic(element);
-          this.kept?.delete(element);
           this.closeMenu();
         }),
       );
@@ -467,13 +461,13 @@ export class TerrainEditor {
 
   private updateBar(applied: number): void {
     const page = this.rules.count("page"), site = this.rules.count("site");
-    const key = [applied, page, site, this.kept !== null, this.rules.canUndo].join();
+    const key = [applied, page, site, this.hideAutomatic, this.rules.canUndo].join();
     if (key === this.shown) return;
     this.shown = key;
     this.hint.textContent = [
       "Click a box for choices · Shift+click switches it · ↑/↓ bigger / behind · Alt+click uses the page",
       applied ? `${applied} of your choices apply here` : "",
-      this.kept ? "all terrain hidden until reload" : "",
+      this.hideAutomatic ? "automatic terrain hidden until reload" : "",
     ].filter(Boolean).join(" · ");
     this.undoButton.disabled = !this.rules.canUndo;
     this.resetPage.disabled = page === 0;

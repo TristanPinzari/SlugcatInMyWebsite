@@ -249,8 +249,8 @@ function start(command: ContentCommand): Running {
     }
     if (time >= nextScan) {
       resolved = overrides.resolve();
-      elements = editor.kept
-        ? keptTerrain(editor.kept) // after the editor's "Clear all"
+      elements = editor.hideAutomatic
+        ? chosenTerrain(resolved.include) // after the editor's "Hide all"
         : findPageTerrain(new Set([iframe, editor.host]), resolved);
       nextScan = time + TERRAIN_RESCAN_MS;
       scanned = true;
@@ -296,9 +296,9 @@ function start(command: ContentCommand): Running {
   };
 }
 
-/** Just these elements as terrain, in document order (later ones paint on top). */
-function keptTerrain(kept: Set<Element>): TerrainElement[] {
-  return [...kept]
+/** Just these elements (the ones chosen as terrain) as terrain, in document order (later ones paint on top). */
+function chosenTerrain(chosen: Set<Element>): TerrainElement[] {
+  return [...chosen]
     .filter((element) => element.isConnected)
     .sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1))
     .map((element) => ({ element, round: isRound(getComputedStyle(element), element.getBoundingClientRect()) }));
