@@ -2,9 +2,9 @@
 // the automatic terrain detection (terrain.ts) on a page. Detection still runs
 // as usual; here you pick boxes and choose whether they're terrain, and those
 // choices win over the guesswork. A choice covers one box or every box like it
-// (selectors.ts), on this page or the whole site, and is saved in the
-// extension's storage (terrainEdits.ts), so it applies whenever the Slugcats
-// are there again, editor open or not.
+// (selectors.ts), on this page, pages like it or the whole site, and is saved
+// in the extension's storage (terrainEdits.ts), so it applies whenever the
+// Slugcats are there again, editor open or not.
 import type { TerrainElement } from "../../site/src/slugcat/engine";
 import { boxOf, findAll, similarSelector } from "./selectors";
 import type { TerrainOverrides } from "./terrain";
@@ -134,7 +134,7 @@ export class TerrainRules {
     // (The choice should show here: drop narrower choices that would hide it.)
     const targets = this.targets(element, all);
     for (const narrower of SCOPES.slice(SCOPES.indexOf(scope) + 1)) this.drop(narrower, targets);
-    for (const each of SCOPES) void this.store(each);
+    for (const each of SCOPES.slice(SCOPES.indexOf(scope))) void this.store(each); // (broader ones are as they were)
     this.changed();
   }
 
@@ -259,14 +259,6 @@ const STYLE = `
   button[aria-pressed="true"] { color: #000; background: #e6e6eb; border-color: #e6e6eb; }
 `;
 
-/**
- * The editing mode: outlines the terrain (green) and what you've ruled out
- * (red), highlights the box under the pointer, and opens a menu of choices for
- * it on click (Shift+click just switches it, on this page). Arrow up picks the
- * hovered box's parent, arrow down a box behind it; Alt+click uses the page as
- * usual; Escape (or Done) ends it. "Hide all" switches the automatic terrain
- * off for this visit (nothing saved), leaving just the boxes you choose as Terrain.
- */
 function button(text: string, title: string, onClick: () => void, pressed?: boolean): HTMLButtonElement {
   const b = document.createElement("button");
   b.textContent = text;
@@ -295,6 +287,14 @@ function scopeChoices(): Array<[Scope, string, string]> {
   ];
 }
 
+/**
+ * The editing mode: outlines the terrain (green) and what you've ruled out
+ * (red), highlights the box under the pointer, and opens a menu of choices for
+ * it on click (Shift+click just switches it, on this page). Arrow up picks the
+ * hovered box's parent, arrow down a box behind it; Alt+click uses the page as
+ * usual; Escape (or Done) ends it. "Hide all" switches the automatic terrain
+ * off (saved, like a choice), leaving just the boxes you choose as Terrain.
+ */
 export class TerrainEditor {
   /** Everything the editor draws; leave it out of terrain and picking. */
   readonly host = document.createElement("div");
@@ -324,11 +324,7 @@ export class TerrainEditor {
   /** What the hint shows, to update it when that changes (also elsewhere: the popup's "Clear terrain"). */
   private shown = "";
 
-  constructor(
-    private readonly rules: TerrainRules,
-    /** Call after a change, to look for terrain again right away. */
-    private readonly changed: () => void,
-  ) {
+  constructor(private readonly rules: TerrainRules) {
     const root = this.host.attachShadow({ mode: "closed" });
     const style = document.createElement("style");
     style.textContent = STYLE;

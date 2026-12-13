@@ -6,7 +6,7 @@
 // SITE_SUFFIX), each with when it was last used. Old entries are pruned so
 // pages you never go back to don't pile up.
 
-/** Storage keys of terrain edits start with this, followed by origin + path (or origin + SITE_SUFFIX). */
+/** Storage keys of terrain edits start with this, followed by origin + path (or + path pattern + LIKE_SUFFIX, or + SITE_SUFFIX). */
 export const TERRAIN_KEY_PREFIX = "terrain:";
 /** End the storage keys of a site's choices, and of the choices for pages like one (no page address ends like these). */
 const SITE_SUFFIX = " (whole site)";

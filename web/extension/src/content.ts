@@ -119,7 +119,7 @@ function start(command: ContentCommand): Running {
     loaded = true;
     rescan();
   });
-  const editor = new TerrainEditor(overrides, rescan);
+  const editor = new TerrainEditor(overrides);
 
   // Pointer: tracked for the Slugcats' attention, and for picking them up.
   let pointerX = 0, pointerY = 0, buttons = 0, pressed = false, dragging = false, dragged = false;
