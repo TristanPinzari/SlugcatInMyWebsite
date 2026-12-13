@@ -32,7 +32,11 @@ export type ToSim =
     width: number;
     height: number;
     hidden: boolean;
+    /** The most frames a second to simulate (settings.ts FRAME_RATE_KEY; 0: every screen refresh). */
+    frameRate: number;
   }
+  /** The frame rate setting changed. */
+  | { type: "frameRate"; frameRate: number }
   /** The tab was hidden or shown: the simulation pauses meanwhile (Chrome keeps a worker's frames coming in a hidden tab). */
   | { type: "visibility"; hidden: boolean }
   /** The saved looks changed (chrome.storage). */
@@ -61,6 +65,9 @@ const HIT_RADIUS = { Small: 24, Normal: 34, Large: 48 } as const;
 let port: MessagePort | null = null;
 let size = { width: 0, height: 0 };
 let hidden = false;
+let frameRate = 0;
+/** When the next frame is due, with a frame rate set (ms, as requestAnimationFrame's time). */
+let due = 0;
 /** Whether a frame is due (the loop runs while there's a simulation and the tab is shown). */
 let running = false;
 let api: SlugcatApi | null = null;
@@ -253,6 +260,7 @@ scope.onmessage = (event) => {
       ({ port } = message);
       size = { width: message.width, height: message.height };
       hidden = message.hidden;
+      frameRate = message.frameRate;
       looks = readLooks(message.looks);
       port.onmessage = (e: MessageEvent<ToFrame>) => handle(e.data);
       void start(message.base);
@@ -264,6 +272,9 @@ scope.onmessage = (event) => {
       break;
     case "skins":
       void loadSkins(true);
+      break;
+    case "frameRate":
+      frameRate = message.frameRate;
       break;
     case "visibility":
       hidden = message.hidden;
@@ -309,6 +320,16 @@ function tick(time: number): void {
   if (hidden) {
     running = false;
     return;
+  }
+  if (frameRate > 0) {
+    // Frames come on the screen's refreshes, so a frame due within 1 ms of one is taken then; the
+    // next is due one interval later (an even pace on average), or one from now after a pause.
+    const interval = 1000 / frameRate;
+    if (time < due - 1) {
+      scope.requestAnimationFrame(tick);
+      return;
+    }
+    due = time - due > interval ? time + interval : due + interval;
   }
   const elapsed = (time - last) / 1000;
   last = time;

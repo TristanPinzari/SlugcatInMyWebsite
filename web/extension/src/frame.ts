@@ -3,11 +3,12 @@
 // Content Security Policy forbids it on the page itself. The simulation runs in
 // a worker (sim.ts), off the page's main thread: this page hands it the port to
 // the content script (protocol.ts), tells it what only a page can read (the
-// saved looks in chrome.storage, when the skins change), and draws the frames
-// it sends back. (Drawing here rather than in the worker: Firefox draws a
-// worker's canvas without the graphics card.)
+// saved looks and frame rate in chrome.storage, when the skins change), and
+// draws the frames it sends back. (Drawing here rather than in the worker:
+// Firefox draws a worker's canvas without the graphics card.)
 import { AtlasImages } from "../../site/src/slugcat/atlas";
 import { renderFrame } from "../../site/src/slugcat/renderer";
+import { FRAME_RATE_KEY, readFrameRate } from "./settings";
 import type { FromSim, ToSim } from "./sim";
 import { listLooks, LOOKS_KEY, SKINS_VERSION_KEY } from "./skins";
 
@@ -35,8 +36,11 @@ window.addEventListener("message", (event) => {
     else if (message.image) atlases.setImage(message.index, message.image);
     else atlases.clearImage(message.index);
   };
-  void listLooks().catch(() => []).then((looks) => {
-    send({ type: "start", base: chrome.runtime.getURL("slugcat/"), port, looks, width: window.innerWidth, height: window.innerHeight, hidden: document.hidden }, [port]);
+  void Promise.all([listLooks().catch(() => []), chrome.storage.local.get(FRAME_RATE_KEY).catch(() => ({}))]).then(([looks, stored]) => {
+    send({
+      type: "start", base: chrome.runtime.getURL("slugcat/"), port, looks, width: window.innerWidth, height: window.innerHeight,
+      hidden: document.hidden, frameRate: readFrameRate((stored as Record<string, unknown>)[FRAME_RATE_KEY]),
+    }, [port]);
   });
   requestAnimationFrame(draw);
 });
@@ -62,4 +66,5 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== "local") return;
   if (SKINS_VERSION_KEY in changes) send({ type: "skins" });
   if (LOOKS_KEY in changes) send({ type: "looks", looks: changes[LOOKS_KEY].newValue });
+  if (FRAME_RATE_KEY in changes) send({ type: "frameRate", frameRate: readFrameRate(changes[FRAME_RATE_KEY].newValue) });
 });

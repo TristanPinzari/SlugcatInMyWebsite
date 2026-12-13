@@ -27,6 +27,32 @@ export const DEFAULTS: Settings = {
 };
 
 /**
+ * chrome.storage.local key: the most frames a second the Slugcats are
+ * simulated at (the options page's Settings), 0 for max (as many as the
+ * screen shows: no more ever reach it). Separate from Settings, which the
+ * popup saves whole.
+ */
+export const FRAME_RATE_KEY = "frameRate";
+/** 60: as smooth as most screens show, and on faster ones (120, 144 Hz) well under half the work of matching them. */
+export const DEFAULT_FRAME_RATE = 60;
+/**
+ * The range of a custom frame rate. The simulation takes 40 steps a second
+ * and catches up at most 3 a frame, so below about 14 frames a second the
+ * Slugcats would fall behind, in slow motion; no screen shows more than 360.
+ */
+export const MIN_FRAME_RATE = 15;
+export const MAX_FRAME_RATE = 360;
+
+/** A frame rate kept within its range (whole frames a second; 0, for max, stays 0). */
+export const clampFrameRate = (rate: number): number =>
+  rate === 0 ? 0 : Math.round(Math.min(MAX_FRAME_RATE, Math.max(MIN_FRAME_RATE, rate)));
+
+/** A saved frame rate (anything that isn't a number is the default). */
+export function readFrameRate(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? clampFrameRate(value) : DEFAULT_FRAME_RATE;
+}
+
+/**
  * Whether this script still belongs to the installed extension. After the
  * extension is reloaded, updated or removed, scripts already running in open
  * pages carry on but can't use the extension's APIs anymore ("Extension

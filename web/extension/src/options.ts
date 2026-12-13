@@ -1,14 +1,17 @@
 // The options page (chrome://extensions -> Details -> Extension options, or
-// the popup's "Customize" button): add Dress My Slugcat skins from a folder, see
-// and remove them; and make looks, as in DMS: per body part, the skin it's
-// drawn from and its color, and the tail's shape; or import them from DMS's
-// own saved customizations (dmsImport.ts), or share them as codes. Editing
-// a look shows a Slugcat wearing it beside the editor (preview.ts). Choosing a
-// look per Slugcat is in the popup.
+// the popup's "Settings & customization" button): settings (the Slugcats'
+// frame rate); add Dress My Slugcat skins from a folder, see and remove them;
+// and make looks, as in DMS: per body part, the skin it's drawn from and its
+// color, and the tail's shape; or import them from DMS's own saved
+// customizations (dmsImport.ts), or share them as codes. Editing a look shows
+// a Slugcat wearing it beside the editor (preview.ts). Choosing a look per
+// Slugcat is in the popup.
 import type { SlugcatId, SlugcatSize } from "../../site/src/slugcat/engine";
 import { dmsLookCharacter, looksFromDms } from "./dmsImport";
 import { createPreview, type Preview } from "./preview";
-import { CHARACTERS, loadSettings, SIZES } from "./settings";
+import {
+  CHARACTERS, clampFrameRate, DEFAULT_FRAME_RATE, FRAME_RATE_KEY, loadSettings, MAX_FRAME_RATE, MIN_FRAME_RATE, readFrameRate, SIZES,
+} from "./settings";
 import {
   clampTail, COLOR_PARTS, EMPTY_SKIN, listLooks, listSkins, LOOK_PREFIX, lookFromCode, lookToCode, partName, PART_IDS, readSkinFolder,
   removeSkin, saveLooks, saveSkins, TAIL_DEFAULT, TAIL_RANGES, type Look, type StoredSkin, type TailShape,
@@ -34,6 +37,8 @@ const previewPup = $<HTMLButtonElement>("previewPup");
 const previewStill = $<HTMLButtonElement>("previewStill");
 const previewTPose = $<HTMLButtonElement>("previewTPose");
 const fields = $<HTMLDivElement>("editorFields");
+const frameRateCustom = $<HTMLInputElement>("frameRateCustom");
+const frameRateUnit = $<HTMLSpanElement>("frameRateUnit");
 
 let skins: StoredSkin[] = [];
 let looks: Look[] = [];
@@ -886,6 +891,85 @@ let tPose = false;
 previewTPose.addEventListener("click", () => {
   tPose = toggle(previewTPose, "T-pose");
   preview?.setTPose(tPose);
+});
+
+// Settings: saved as soon as they change (open pages pick them up straight away).
+const saveFrameRate = (rate: number) => chrome.storage.local.set({ [FRAME_RATE_KEY]: rate });
+/** The frame rate's choices; any other rate is a custom one, typed in beside them. */
+const FRAME_RATE_CHOICES = [
+  { value: "60", label: "60 a second" },
+  { value: "30", label: "30 a second" },
+  { value: "0", label: "Max (your screen's rate)" }, // (with the rate, once measured: screenRate)
+  { value: "custom", label: "Custom…" },
+];
+const showCustomRate = (shown: boolean) => {
+  frameRateCustom.hidden = !shown;
+  frameRateUnit.hidden = !shown;
+};
+/**
+ * The screen's refresh rate (frames a second), timed from this page's
+ * animation frames over half a second, or null if that doesn't look like a
+ * screen's (a background tab's frames come about once a second, if at all).
+ */
+function screenRate(): Promise<number | null> {
+  return new Promise((done) => {
+    const times: number[] = [];
+    const step = (time: number) => {
+      times.push(time);
+      if (time - times[0] < 500) return void requestAnimationFrame(step);
+      const gaps = times.slice(1).map((t, i) => t - times[i]).sort((a, b) => a - b);
+      const rate = 1000 / gaps[gaps.length >> 1];
+      // Screens run at common rates (59.94 shows as 60): the nearest one, if this is close.
+      const common = [24, 25, 30, 48, 50, 60, 75, 90, 100, 120, 144, 165, 170, 180, 200, 240, 280, 300, 360];
+      const near = common.find((c) => Math.abs(rate - c) / c < 0.04);
+      done(rate >= 20 && rate <= 500 ? near ?? Math.round(rate) : null);
+    };
+    requestAnimationFrame(step);
+  });
+}
+
+/** The screen's rate, once measured (screenRate), and the last custom rate (put back if what's typed isn't one). */
+let screenHz: number | null = null;
+let customRate = DEFAULT_FRAME_RATE;
+/** Beside a custom rate: its range, and that the screen shows fewer if it's above the screen's rate. */
+const showCustomNote = () => {
+  frameRateUnit.textContent = screenHz && customRate > screenHz
+    ? `a second (your screen shows ${screenHz}, so that's as many as you'll see)`
+    : `a second (${MIN_FRAME_RATE} to ${MAX_FRAME_RATE})`;
+};
+frameRateCustom.min = String(MIN_FRAME_RATE);
+frameRateCustom.max = String(MAX_FRAME_RATE);
+frameRateCustom.addEventListener("change", () => {
+  const typed = Number(frameRateCustom.value);
+  // (Nothing, 0 or not a number: the last custom rate stays. 0 isn't "max" here; that's its own choice.)
+  if (frameRateCustom.value.trim() !== "" && Number.isFinite(typed) && typed > 0) customRate = clampFrameRate(typed);
+  frameRateCustom.value = String(customRate); // (kept within its range)
+  showCustomNote();
+  void saveFrameRate(customRate);
+});
+void Promise.all([chrome.storage.local.get(FRAME_RATE_KEY), screenRate()]).then(([stored, measured]) => {
+  screenHz = measured;
+  const rate = readFrameRate(stored[FRAME_RATE_KEY]);
+  if (screenHz) FRAME_RATE_CHOICES.find((c) => c.value === "0")!.label = `Max (your screen's ${screenHz} a second)`;
+  const preset = FRAME_RATE_CHOICES.some((c) => c.value === String(rate));
+  customRate = rate || DEFAULT_FRAME_RATE;
+  frameRateCustom.value = String(customRate);
+  showCustomNote();
+  showCustomRate(!preset);
+  $<HTMLSpanElement>("frameRateChoice").replaceWith(dropdown(
+    $<HTMLSpanElement>("frameRateLabel").textContent ?? "", FRAME_RATE_CHOICES, preset ? String(rate) : "custom", null,
+    () => {},
+    (value) => {
+      showCustomRate(value === "custom");
+      if (value !== "custom") {
+        void saveFrameRate(Number(value));
+        return;
+      }
+      frameRateCustom.focus();
+      frameRateCustom.select();
+      frameRateCustom.dispatchEvent(new Event("change")); // (saves the number shown, so Custom… takes effect at once)
+    },
+  ));
 });
 
 function render(): void {

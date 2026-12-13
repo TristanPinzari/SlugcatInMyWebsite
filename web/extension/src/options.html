@@ -26,12 +26,6 @@
         max-width: 980px;
         margin: 0 auto;
       }
-      h1 {
-        margin: 0 0 6px;
-        font-size: 18px;
-        letter-spacing: 0.1em;
-        text-transform: uppercase;
-      }
       p {
         margin: 6px 0;
         color: #b8b6c0;
@@ -126,12 +120,35 @@
         letter-spacing: 0.1em;
         text-transform: uppercase;
       }
+      main > h2:first-child {
+        margin-top: 0;
+      }
+      .setting {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        margin: 8px 0 4px;
+      }
+      .setting .dropdown {
+        width: 260px;
+      }
+      .setting input[type="number"] {
+        width: 70px;
+        padding: 0 6px;
+        appearance: textfield; /* (no spinner arrows: the page's other boxes have none) */
+      }
+      .setting input[type="number"]::-webkit-inner-spin-button,
+      .setting input[type="number"]::-webkit-outer-spin-button {
+        appearance: none;
+        margin: 0;
+      }
       .rowActions {
         display: flex;
         gap: 6px;
       }
       select,
-      input[type="text"] {
+      input[type="text"],
+      input[type="number"] {
         height: 26px;
         color: #e6e6eb;
         background: #08080a;
@@ -461,7 +478,22 @@
   </head>
   <body>
     <main>
-      <h1>Looks</h1>
+      <h2>Settings</h2>
+      <div class="setting">
+        <span id="frameRateLabel">Slugcat frame rate</span>
+        <!-- (A dropdown like the look editor's: options.ts.) -->
+        <span id="frameRateChoice"></span>
+        <!-- (Its range and the note beside it come from settings.ts: options.ts.) -->
+        <input type="number" id="frameRateCustom" step="1" aria-label="Custom frame rate (frames a second)" hidden />
+        <span id="frameRateUnit" class="note" hidden></span>
+      </div>
+      <p class="note">
+        How many times a second the Slugcats move. Lower uses less CPU and battery; max follows your
+        screen (120 or 144 Hz on fast ones), smoother but more than double the work of 60. Pages scroll at
+        full speed either way.
+      </p>
+
+      <h2>Looks</h2>
       <p>
         Mix parts as in Dress My Slugcat: choose which skin each body part comes from, recolor parts, and
         change the tail's shape. Then choose the look for a Slugcat in the popup.

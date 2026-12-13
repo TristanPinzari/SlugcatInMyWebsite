@@ -90,7 +90,10 @@ to start) drop in. The popup is the same control panel as the website's, and
 changes apply as you make them, up to 1000 Slugcats. Browser pages (like
 `chrome://` and `about:` pages) and the extension stores don't allow
 extensions. Sound always starts off: after a refresh the browser won't play
-audio until you click the page.
+audio until you click the page. The Slugcats move 60 times a second; the
+options page's **Settings** (the popup's **Settings & customization**
+button) can lower that to 30 to save CPU and battery, set your own (15 to
+360), or set it to max to match a faster screen.
 
 When the automatic terrain gets a page wrong, **Edit terrain** in the popup
 outlines the terrain on the page. Click a box to choose: **Terrain**, **Not
@@ -139,7 +142,7 @@ and the tail's shape. Skins use the same format as the Rain World mod
 (DMS), so skins made for it work here as they are. The extension doesn't use or
 need DMS; it only reads files in the same format.
 
-1. Open the extension's options: the popup's **Customize** button, or
+1. Open the extension's options: the popup's **Settings & customization** button, or
    `chrome://extensions` → the extension's **Details** → **Extension options**
    (in Firefox, `about:addons` → the extension → **Options**).
 2. Under **Skins**, click **Add skins from a folder…** and pick a skin's
