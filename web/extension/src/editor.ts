@@ -8,15 +8,20 @@
 import type { TerrainElement } from "../../site/src/slugcat/engine";
 import { boxOf, findAll, similarSelector } from "./selectors";
 import type { TerrainOverrides } from "./terrain";
-import { pageKey, readEdits, siteKey, type SavedEdits, type TerrainRule } from "./terrainEdits";
+import { likeKey, pageKey, pathPattern, readEdits, siteKey, type SavedEdits, type TerrainRule } from "./terrainEdits";
 
-type Scope = "page" | "site";
+/** Where a choice applies: this page, pages like it (terrainEdits.ts pathPattern) or the whole site. */
+export type Scope = "page" | "like" | "site";
+/** From the broadest to the narrowest: a narrower one's choices win. */
+const SCOPES: Scope[] = ["site", "like", "page"];
 const empty = (): SavedEdits => ({ rules: [], used: 0 });
 
-/** The terrain choices that apply on this page: the site's, then the page's own (saved in the extension's storage). */
+/** The terrain choices that apply on this page: the site's, then pages like it, then the page's own (saved in the extension's storage). */
 export class TerrainRules {
-  private saved: Record<Scope, SavedEdits> = { page: empty(), site: empty() };
-  private readonly keys: Record<Scope, string> = { page: pageKey(location), site: siteKey(location) };
+  private saved: Record<Scope, SavedEdits> = { page: empty(), like: empty(), site: empty() };
+  private readonly keys: Record<Scope, string> = { page: pageKey(location), like: likeKey(location), site: siteKey(location) };
+  /** Whether "pages like this" means more than this page (some part of its address changes between such pages). */
+  readonly hasLike = pathPattern(location.pathname) !== location.pathname;
   /** Earlier choices, for Undo (this visit only). */
   private readonly history: Array<Record<Scope, TerrainRule[]>> = [];
   private readonly onStorage: (changes: Record<string, chrome.storage.StorageChange>, area: string) => void;
@@ -25,7 +30,7 @@ export class TerrainRules {
   constructor(private readonly changed: () => void) {
     this.onStorage = (changes, area) => {
       if (area !== "local") return;
-      for (const scope of ["page", "site"] as const) {
+      for (const scope of SCOPES) {
         if (!(this.keys[scope] in changes)) continue;
         const value = changes[this.keys[scope]].newValue;
         this.saved[scope] = value === undefined ? empty() : readEdits(value);
@@ -36,15 +41,15 @@ export class TerrainRules {
   }
 
   async load(): Promise<void> {
-    const stored = await chrome.storage.local.get([this.keys.page, this.keys.site]);
-    for (const scope of ["page", "site"] as const) {
+    const stored = await chrome.storage.local.get(SCOPES.map((scope) => this.keys[scope]));
+    for (const scope of SCOPES) {
       if (stored[this.keys[scope]] === undefined) continue;
       this.saved[scope] = readEdits(stored[this.keys[scope]]);
       void this.store(scope); // marks them as used now, so they aren't pruned as stale
     }
   }
 
-  /** How many choices are saved for this page, or for its site. */
+  /** How many choices are saved for this page, pages like it, or its site. */
   count(scope: Scope): number {
     return this.saved[scope].rules.length;
   }
@@ -53,15 +58,20 @@ export class TerrainRules {
     return this.history.length > 0;
   }
 
+  /** Every choice, the broadest first (a later one wins). */
+  private get all(): TerrainRule[] {
+    return SCOPES.flatMap((scope) => this.saved[scope].rules);
+  }
+
   /**
    * What the choices make of the page right now: the boxes made terrain or
-   * not (a later choice wins over an earlier one, and the page's over the
-   * site's), and how many of the choices find anything here.
+   * not (a later choice wins over an earlier one, and a narrower scope's over
+   * a broader one's), and how many of the choices find anything here.
    */
   resolve(): TerrainOverrides & { applied: number } {
     const state = new Map<Element, boolean>();
     let applied = 0;
-    for (const rule of [...this.saved.site.rules, ...this.saved.page.rules]) {
+    for (const rule of this.all) {
       const found = findAll(rule.selector, rule.all, rule.text);
       if (found.length > 0) applied++;
       for (const element of found) state.set(element, rule.terrain);
@@ -82,14 +92,14 @@ export class TerrainRules {
    */
   chosenWith(element: Element): Set<Element> {
     const covered = new Set<Element>();
-    for (const rule of [...this.saved.site.rules, ...this.saved.page.rules]) {
+    for (const rule of this.all) {
       const found = findAll(rule.selector, rule.all, rule.text);
       if (found.includes(element)) for (const other of found) covered.add(other);
     }
     return covered;
   }
 
-  /** Makes the element (or every one like it) terrain or not, on this page or the whole site. */
+  /** Makes the element (or every one like it) terrain or not, on this page, pages like it or the whole site. */
   set(element: Element, terrain: boolean, all: boolean, scope: Scope): void {
     this.remember();
     const box = all ? { selector: similarSelector(element) } : boxOf(element);
@@ -97,24 +107,24 @@ export class TerrainRules {
       ...this.saved[scope].rules.filter((rule) => !(rule.selector === box.selector && rule.all === all)),
       { ...box, terrain, all },
     ];
-    // (A choice for the site should show here too: drop this page's choices it would hide.)
-    if (scope === "site") this.drop("page", this.targets(element, all));
-    void this.store("page");
-    void this.store(scope);
+    // (The choice should show here: drop narrower choices that would hide it.)
+    const targets = this.targets(element, all);
+    for (const narrower of SCOPES.slice(SCOPES.indexOf(scope) + 1)) this.drop(narrower, targets);
+    for (const each of SCOPES) void this.store(each);
     this.changed();
   }
 
   /** Forgets every choice covering the element: back to the automatic detection for it. */
   automatic(element: Element): void {
     this.remember();
-    this.drop("page", [element]);
-    this.drop("site", [element]);
-    void this.store("page");
-    void this.store("site");
+    for (const scope of SCOPES) {
+      this.drop(scope, [element]);
+      void this.store(scope);
+    }
     this.changed();
   }
 
-  /** Forgets every choice for the page, or for the site. */
+  /** Forgets every choice for the page, for pages like it, or for the site. */
   clear(scope: Scope): void {
     this.remember();
     this.saved[scope].rules = [];
@@ -125,10 +135,10 @@ export class TerrainRules {
   undo(): void {
     const before = this.history.pop();
     if (!before) return;
-    this.saved.page.rules = before.page;
-    this.saved.site.rules = before.site;
-    void this.store("page");
-    void this.store("site");
+    for (const scope of SCOPES) {
+      this.saved[scope].rules = before[scope];
+      void this.store(scope);
+    }
     this.changed();
   }
 
@@ -137,7 +147,7 @@ export class TerrainRules {
   }
 
   private remember(): void {
-    this.history.push({ page: [...this.saved.page.rules], site: [...this.saved.site.rules] });
+    this.history.push({ page: [...this.saved.page.rules], like: [...this.saved.like.rules], site: [...this.saved.site.rules] });
     if (this.history.length > 50) this.history.shift();
   }
 
@@ -177,7 +187,8 @@ const STYLE = `
   .bar b, .menu b { letter-spacing: 0.1em; text-transform: uppercase; }
   .bar span, .menu .note { color: #8d8b96; }
   .menu { display: grid; gap: 7px; padding: 9px 10px; width: max-content; max-width: 300px; }
-  .menu[hidden] { display: none; }
+  .menu[hidden], .menu .note[hidden] { display: none; }
+  .menu .note { max-width: 280px; overflow-wrap: anywhere; }
   .menu .row { display: flex; gap: 6px; flex-wrap: wrap; }
   button {
     height: 20px; padding: 0 7px; color: #e6e6eb; background: transparent; border: 1px solid #6e6c78;
@@ -214,6 +225,7 @@ export class TerrainEditor {
   private readonly hint: HTMLSpanElement;
   private readonly undoButton: HTMLButtonElement;
   private readonly resetPage: HTMLButtonElement;
+  private readonly resetLike: HTMLButtonElement;
   private readonly resetSite: HTMLButtonElement;
   private readonly menu: HTMLDivElement;
   /** What's under the pointer, front to back, and how far the pick is from the front one: up (parents) or down (behind). */
@@ -223,7 +235,7 @@ export class TerrainEditor {
   /** The box the open menu is for, and the menu's choices (each menu starts at this box, this page). */
   private menuFor: Element | null = null;
   private all = false;
-  private site = false;
+  private where: Scope = "page";
   /** What the hint shows, to update it when that changes (also elsewhere: the popup's "Clear terrain"). */
   private shown = "";
 
@@ -258,13 +270,14 @@ export class TerrainEditor {
       this.changed();
     });
     this.resetPage = button("Reset page", "Forget your choices for this page", () => this.rules.clear("page"));
+    this.resetLike = button("Reset pages like this", `Forget your choices for pages like this one (${pathPattern(location.pathname)})`, () => this.rules.clear("like"));
     this.resetSite = button("Reset site", `Forget your choices for all of ${location.hostname}`, () => this.rules.clear("site"));
     const move = button("⇅", "Move this bar to the other edge of the window", () => {
       this.bar.classList.toggle("top");
       this.bar.classList.toggle("bottom");
     });
     const done = button("Done", "Finish editing (Esc)", () => this.setActive(false));
-    this.bar.append(title, this.hint, this.undoButton, hideAll, this.resetPage, this.resetSite, move, done);
+    this.bar.append(title, this.hint, this.undoButton, hideAll, this.resetPage, this.resetLike, this.resetSite, move, done);
 
     this.menu = document.createElement("div");
     this.menu.className = "menu";
@@ -324,7 +337,7 @@ export class TerrainEditor {
     const element = this.picked;
     if (!element) return;
     const isTerrain = terrain.some((entry) => entry.element === element);
-    if (quick) this.choose(element, !isTerrain, false, false);
+    if (quick) this.choose(element, !isTerrain, false, "page");
     else this.openMenu(element, isTerrain, x, y);
   }
 
@@ -375,17 +388,17 @@ export class TerrainEditor {
     this.host.remove();
   }
 
-  private choose(element: Element, terrain: boolean, all: boolean, site: boolean): void {
-    this.rules.set(element, terrain, all, site ? "site" : "page");
+  private choose(element: Element, terrain: boolean, all: boolean, where: Scope): void {
+    this.rules.set(element, terrain, all, where);
     this.closeMenu();
   }
 
-  /** The choices for a box: terrain or not or automatic, for it or all like it, on this page or the site. */
+  /** The choices for a box: terrain or not or automatic, for it or all like it, on this page, pages like it or the site. */
   private openMenu(element: Element, isTerrain: boolean, x: number, y: number): void {
     this.menuFor = element;
-    // (Always from the narrowest: a choice for every box, or the whole site, is a deliberate click.)
+    // (Always from the narrowest: a choice for every box, or for more pages, is a deliberate click.)
     this.all = false;
-    this.site = false;
+    this.where = "page";
     const render = () => {
       const button = (text: string, title: string, onClick: () => void, pressed?: boolean) => {
         const b = document.createElement("button");
@@ -422,19 +435,26 @@ export class TerrainEditor {
           render();
         }, this.all),
       );
+      const place = (where: Scope, text: string, title: string) => button(text, title, () => {
+        this.where = where;
+        render();
+      }, this.where === where);
+      const pattern = pathPattern(location.pathname);
       const where = row(
-        button("This page", "Only on this page", () => {
-          this.site = false;
-          render();
-        }, !this.site),
-        button(`All of ${location.hostname}`, "On every page of this site", () => {
-          this.site = true;
-          render();
-        }, this.site),
+        place("page", "This page", "Only on this page"),
+        ...(this.rules.hasLike
+          ? [place("like", "Pages like this", `On every page whose address is like this one's: ${location.hostname}${pattern} (* is any)`)]
+          : []),
+        place("site", `All of ${location.hostname}`, "On every page of this site"),
       );
+      // (What "pages like this" means here, when it's chosen.)
+      const likeNote = document.createElement("div");
+      likeNote.className = "note";
+      likeNote.textContent = `Pages like ${location.hostname}${pattern} (* is any)`;
+      likeNote.hidden = this.where !== "like";
       const actions = row(
-        button("Terrain", "Slugcats walk on it", () => this.choose(element, true, this.all, this.site)),
-        button("Not terrain", "Slugcats pass through it", () => this.choose(element, false, this.all, this.site)),
+        button("Terrain", "Slugcats walk on it", () => this.choose(element, true, this.all, this.where)),
+        button("Not terrain", "Slugcats pass through it", () => this.choose(element, false, this.all, this.where)),
         button(covered > 1 ? `Automatic (all ${covered})` : "Automatic",
           covered > 1
             ? `Forget your choices for this box: back to the automatic detection. One of them is for every box like it, so all ${covered} go back to automatic`
@@ -444,7 +464,7 @@ export class TerrainEditor {
         }),
       );
       actions.lastElementChild!.toggleAttribute("disabled", !chosen);
-      this.menu.replaceChildren(state, which, where, actions);
+      this.menu.replaceChildren(state, which, where, likeNote, actions);
     };
     render();
     this.menu.hidden = false;
@@ -460,8 +480,8 @@ export class TerrainEditor {
   }
 
   private updateBar(applied: number): void {
-    const page = this.rules.count("page"), site = this.rules.count("site");
-    const key = [applied, page, site, this.hideAutomatic, this.rules.canUndo].join();
+    const page = this.rules.count("page"), like = this.rules.count("like"), site = this.rules.count("site");
+    const key = [applied, page, like, site, this.hideAutomatic, this.rules.canUndo].join();
     if (key === this.shown) return;
     this.shown = key;
     this.hint.textContent = [
@@ -471,6 +491,7 @@ export class TerrainEditor {
     ].filter(Boolean).join(" · ");
     this.undoButton.disabled = !this.rules.canUndo;
     this.resetPage.disabled = page === 0;
+    this.resetLike.hidden = like === 0;
     this.resetSite.hidden = site === 0;
   }
 }

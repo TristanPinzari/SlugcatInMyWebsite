@@ -1,13 +1,16 @@
 // Where the terrain editor's choices live, in the extension's storage: one
-// entry per page ("terrain:" + the page's address) and one per site, for
-// choices made for the whole site ("terrain:" + the site's origin + SITE_SUFFIX),
-// each with when it was last used. Old entries are pruned so pages you never go
-// back to don't pile up.
+// entry per page ("terrain:" + the page's address), one per kind of page, for
+// choices made for pages like it ("terrain:" + the origin + the address with
+// the parts that change between such pages as * + LIKE_SUFFIX), and one per
+// site, for choices made for the whole site ("terrain:" + the site's origin +
+// SITE_SUFFIX), each with when it was last used. Old entries are pruned so
+// pages you never go back to don't pile up.
 
 /** Storage keys of terrain edits start with this, followed by origin + path (or origin + SITE_SUFFIX). */
 export const TERRAIN_KEY_PREFIX = "terrain:";
-/** Ends the storage key of a site's choices (no page address ends like this). */
+/** End the storage keys of a site's choices, and of the choices for pages like one (no page address ends like these). */
 const SITE_SUFFIX = " (whole site)";
+const LIKE_SUFFIX = " (pages like this)";
 /** Forget a page's edits when it hasn't been used for this long. */
 const MAX_AGE_MS = 60 * 24 * 60 * 60 * 1000; // 60 days
 /** And keep at most this many pages (the most recently used). */
@@ -32,6 +35,26 @@ export interface SavedEdits {
 
 export const pageKey = (place: Location) => `${TERRAIN_KEY_PREFIX}${place.origin}${place.pathname}`;
 export const siteKey = (place: Location) => `${TERRAIN_KEY_PREFIX}${place.origin}${SITE_SUFFIX}`;
+export const likeKey = (place: Location) => `${TERRAIN_KEY_PREFIX}${place.origin}${pathPattern(place.pathname)}${LIKE_SUFFIX}`;
+
+/**
+ * Whether a part of an address looks like it changes from page to page of
+ * the same kind: an id (with digits: "1yfdod7", "B0C1234XYZ"), or a title made
+ * into an address ("slugcats_chrome_extension", "how-to-make-bread"), rather
+ * than a fixed name ("comments", "r", "rainworld", "products").
+ */
+function changesBetweenPages(part: string): boolean {
+  return /\d/.test(part) || part.length > 24 || (part.match(/[-_.]/g)?.length ?? 0) >= 2;
+}
+
+/**
+ * The address of every page like this one: the parts that change between
+ * such pages as "*" (in "/r/rainworld/comments/1yfdod7/some_title/", the id
+ * and the title). The same as the address if nothing changes.
+ */
+export function pathPattern(pathname: string): string {
+  return pathname.split("/").map((part) => (part && changesBetweenPages(part) ? "*" : part)).join("/");
+}
 
 /** A stored value as SavedEdits (anything malformed becomes empty). */
 export function readEdits(value: unknown): SavedEdits {
