@@ -3,7 +3,7 @@
 // Also web/extension/dist-firefox: the same files with Firefox's manifest
 // additions (an add-on ID and its data collection declaration); load it in
 // about:debugging -> This Firefox -> Load Temporary Add-on.
-//   - content.js, auto.js, background.js, popup.js, options.js and frame.js bundled from web/extension/src (with
+//   - content.js, auto.js, background.js, popup.js, options.js, frame.js and sim.js (its worker) bundled from web/extension/src (with
 //     the same engine as the website, from web/site/src/slugcat)
 //   - manifest.json, popup.html, options.html, frame.html and the icons
 //   - slugcat/: the .NET runtime, sprites, sounds and config.json, copied from
@@ -38,6 +38,7 @@ await build({
     popup: join(extension, "src", "popup.ts"),
     options: join(extension, "src", "options.ts"),
     frame: join(extension, "src", "frame.ts"),
+    sim: join(extension, "src", "sim.ts"), // (the frame's worker)
   },
   outdir: out,
   bundle: true,

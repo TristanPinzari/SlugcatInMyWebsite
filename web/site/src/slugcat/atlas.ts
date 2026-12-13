@@ -9,9 +9,20 @@ export class AtlasImages {
   private readonly images: ImageBitmap[] = [];
   private readonly tinted = new Map<string, OffscreenCanvas | ImageBitmap>();
   private readonly pixelData = new Map<number, ImageData>();
+  /**
+   * Called when an atlas's image is set or cleared (a skin added or removed),
+   * for keeping a copy elsewhere (the extension draws in another thread from
+   * the one that loads them).
+   */
+  onImage: ((atlasIndex: number, image: ImageBitmap | undefined) => void) | null = null;
 
   get count(): number {
     return this.images.length;
+  }
+
+  /** Every atlas image there is now, by atlas index. */
+  entries(): Array<[number, ImageBitmap]> {
+    return this.images.flatMap((image, index) => (image ? [[index, image] as [number, ImageBitmap]] : []));
   }
 
   /**
@@ -42,6 +53,7 @@ export class AtlasImages {
    */
   setImage(atlasIndex: number, image: ImageBitmap): void {
     this.images[atlasIndex] = image;
+    this.onImage?.(atlasIndex, image);
     this.pixelData.delete(atlasIndex);
     for (const key of [...this.tinted.keys()]) if (key.startsWith(`${atlasIndex}:`)) this.tinted.delete(key);
   }
@@ -49,6 +61,7 @@ export class AtlasImages {
   /** Forgets an atlas's image (a skin that was removed or replaced). */
   clearImage(atlasIndex: number): void {
     delete this.images[atlasIndex];
+    this.onImage?.(atlasIndex, undefined);
     this.pixelData.delete(atlasIndex);
     for (const key of [...this.tinted.keys()]) if (key.startsWith(`${atlasIndex}:`)) this.tinted.delete(key);
   }

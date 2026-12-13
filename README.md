@@ -520,9 +520,12 @@ Many sites (Reddit, GitHub, …) have a Content Security Policy that forbids
 compiling WebAssembly on their pages, and that applies to an extension's
 content script too. So the simulation runs in an invisible extension iframe
 laid over the page (`src/frame.ts`), which follows the extension's own policy
-instead. The content script (`src/content.ts`) does the page's side: it finds
-the terrain, tracks scrolling and the pointer, sends them to the frame every
-frame, decides when a press lands on a Slugcat, and plays the sound.
+instead, and inside it in a worker (`src/sim.ts`), so the simulation never
+holds up the page's own scrolling (Firefox runs such an iframe on the page's
+thread); the iframe draws the frames the worker sends. The content script
+(`src/content.ts`) does the page's side: it finds the terrain, tracks
+scrolling and the pointer, sends them to the simulation every frame, decides
+when a press lands on a Slugcat, and plays the sound.
 
 ### Building it yourself
 
