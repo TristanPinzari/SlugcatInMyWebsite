@@ -33,8 +33,10 @@ export const DEFAULTS: Settings = {
  * popup saves whole.
  */
 export const FRAME_RATE_KEY = "frameRate";
-/** 60: as smooth as most screens show, and on faster ones (120, 144 Hz) well under half the work of matching them. */
-export const DEFAULT_FRAME_RATE = 60;
+/** Max (0): as smooth as the screen shows. 60, 30 or a custom rate save CPU on fast (120, 144 Hz) screens. */
+export const DEFAULT_FRAME_RATE = 0;
+/** Where a custom frame rate starts (as smooth as most screens show). */
+export const CUSTOM_FRAME_RATE = 60;
 /**
  * The range of a custom frame rate. The simulation takes 40 steps a second
  * and catches up at most 3 a frame, so below about 14 frames a second the

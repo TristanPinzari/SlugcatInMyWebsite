@@ -90,10 +90,10 @@ to start) drop in. The popup is the same control panel as the website's, and
 changes apply as you make them, up to 1000 Slugcats. Browser pages (like
 `chrome://` and `about:` pages) and the extension stores don't allow
 extensions. Sound always starts off: after a refresh the browser won't play
-audio until you click the page. The Slugcats move 60 times a second; the
-options page's **Settings** (the popup's **Settings & customization**
-button) can lower that to 30 to save CPU and battery, set your own (15 to
-360), or set it to max to match a faster screen.
+audio until you click the page. The Slugcats move as often as your screen
+refreshes; the options page's **Settings** (the popup's **Settings &
+customization** button) can lower that to 60 or 30 a second to save CPU and
+battery, or to your own rate (15 to 360).
 
 When the automatic terrain gets a page wrong, **Edit terrain** in the popup
 outlines the terrain on the page. Click a box to choose: **Terrain**, **Not

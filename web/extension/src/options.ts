@@ -10,7 +10,7 @@ import type { SlugcatId, SlugcatSize } from "../../site/src/slugcat/engine";
 import { dmsLookCharacter, looksFromDms } from "./dmsImport";
 import { createPreview, type Preview } from "./preview";
 import {
-  CHARACTERS, clampFrameRate, DEFAULT_FRAME_RATE, FRAME_RATE_KEY, loadSettings, MAX_FRAME_RATE, MIN_FRAME_RATE, readFrameRate, SIZES,
+  CHARACTERS, clampFrameRate, CUSTOM_FRAME_RATE, FRAME_RATE_KEY, loadSettings, MAX_FRAME_RATE, MIN_FRAME_RATE, readFrameRate, SIZES,
 } from "./settings";
 import {
   clampTail, COLOR_PARTS, EMPTY_SKIN, listLooks, listSkins, LOOK_PREFIX, lookFromCode, lookToCode, partName, PART_IDS, readSkinFolder,
@@ -930,7 +930,7 @@ function screenRate(): Promise<number | null> {
 
 /** The screen's rate, once measured (screenRate), and the last custom rate (put back if what's typed isn't one). */
 let screenHz: number | null = null;
-let customRate = DEFAULT_FRAME_RATE;
+let customRate = CUSTOM_FRAME_RATE;
 /** Beside a custom rate: its range, and that the screen shows fewer if it's above the screen's rate. */
 const showCustomNote = () => {
   frameRateUnit.textContent = screenHz && customRate > screenHz
@@ -952,7 +952,7 @@ void Promise.all([chrome.storage.local.get(FRAME_RATE_KEY), screenRate()]).then(
   const rate = readFrameRate(stored[FRAME_RATE_KEY]);
   if (screenHz) FRAME_RATE_CHOICES.find((c) => c.value === "0")!.label = `Max (your screen's ${screenHz} a second)`;
   const preset = FRAME_RATE_CHOICES.some((c) => c.value === String(rate));
-  customRate = rate || DEFAULT_FRAME_RATE;
+  customRate = rate || CUSTOM_FRAME_RATE;
   frameRateCustom.value = String(customRate);
   showCustomNote();
   showCustomRate(!preset);
