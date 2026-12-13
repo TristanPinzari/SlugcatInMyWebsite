@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "wasm": "node scripts/build-wasm.mjs && node scripts/build-embed.mjs",
+    "wasm:aot": "node scripts/build-wasm.mjs --aot",
     "embed": "node scripts/build-embed.mjs",
     "predev": "node scripts/build-wasm.mjs --if-missing && node scripts/build-embed.mjs",
     "dev": "next dev",
@@ -12,7 +13,7 @@
     "start": "next start",
     "lint": "eslint",
     "extension": "node scripts/build-extension.mjs",
-    "build:extension": "npm run wasm && npm run extension && npm run zip",
+    "build:extension": "npm run wasm && npm run wasm:aot && npm run extension && npm run zip",
     "zip": "node scripts/zip-extension.mjs"
   },
   "dependencies": {

@@ -3,11 +3,14 @@
 // Also web/extension/dist-firefox: the same files with Firefox's manifest
 // additions (an add-on ID and its data collection declaration); load it in
 // about:debugging -> This Firefox -> Load Temporary Add-on.
-//   - content.js, auto.js, background.js, popup.js, options.js, frame.js and sim.js (its worker) bundled from web/extension/src (with
-//     the same engine as the website, from web/site/src/slugcat)
+//   - content.js, auto.js, background.js, popup.js, options.js, frame.js and
+//     sim.js (its worker) bundled from web/extension/src (with the same engine
+//     as the website, from web/site/src/slugcat)
 //   - manifest.json, popup.html, options.html, frame.html and the icons
-//   - slugcat/: the .NET runtime, sprites, sounds and config.json, copied from
-//     public/slugcat (so run `npm run wasm` first), with maxSlugcats at 1000
+//   - slugcat/: the sprites, sounds and config.json, copied from public/slugcat
+//     (so run `npm run wasm` first), with maxSlugcats at 1000; and the .NET
+//     runtime compiled ahead of time (`npm run wasm:aot`), or, if that hasn't
+//     been built, the website's interpreted one from public/slugcat
 //
 //   node scripts/build-extension.mjs
 import { build } from "esbuild";
@@ -24,6 +27,34 @@ const outFirefox = join(extension, "dist-firefox");
 if (!existsSync(join(runtime, "_framework"))) {
   console.error("[extension] public/slugcat/_framework is missing; run `npm run wasm` first.");
   process.exit(1);
+}
+
+// The runtime compiled ahead of time (build-wasm.mjs --aot), if it's been built.
+const repo = resolve(site, "..", "..");
+const aotDir = join(repo, "web", "SlugcatWasm", "bin", "publish-aot");
+const aotFramework = join(aotDir, "wwwroot", "_framework");
+/** Written when build-wasm.mjs --aot finishes (the runtime's own files keep the SDK's dates). */
+const aotBuilt = join(aotDir, "built.txt");
+/** When the newest of the files under these folders (or these files) was changed (ms). */
+const newest = (paths) => Math.max(0, ...paths.flatMap((path) => {
+  if (!existsSync(path)) return [];
+  if (!statSync(path).isDirectory()) return [statSync(path).mtimeMs];
+  return readdirSync(path, { recursive: true }).map(String)
+    .filter((name) => !/(^|[\\/])(bin|obj)([\\/]|$)/.test(name))
+    .map((name) => statSync(join(path, name)).mtimeMs);
+}));
+let framework = join(runtime, "_framework");
+if (existsSync(aotFramework)) {
+  // (Built before the simulation's last change, it would ship an old simulation.)
+  const source = newest([join(repo, "src", "SlugcatCore"), join(repo, "web", "SlugcatWasm")]);
+  if (!existsSync(aotBuilt) || source > statSync(aotBuilt).mtimeMs) {
+    console.error("[extension] The simulation changed since its ahead-of-time build; run `npm run wasm:aot` first " +
+      "(or, to try a change quickly with the slower interpreted runtime, delete web/SlugcatWasm/bin/publish-aot).");
+    process.exit(1);
+  }
+  framework = aotFramework;
+} else {
+  console.warn("[extension] Using the interpreted runtime (slower): run `npm run wasm:aot` for the one releases use.");
 }
 
 rmSync(out, { recursive: true, force: true });
@@ -57,7 +88,8 @@ cpSync(join(extension, "icons"), join(out, "icons"), { recursive: true });
 // The runtime folder also has .br/.gz copies of each file for web servers;
 // an extension reads files straight from disk, so leave those out.
 const uncompressed = (path) => !path.endsWith(".br") && !path.endsWith(".gz");
-for (const part of ["_framework", "atlas", "sound", "config.json"]) {
+cpSync(framework, join(out, "slugcat", "_framework"), { recursive: true, filter: uncompressed });
+for (const part of ["atlas", "sound", "config.json"]) {
   const from = join(runtime, part);
   if (existsSync(from)) cpSync(from, join(out, "slugcat", part), { recursive: true, filter: uncompressed });
 }
@@ -108,4 +140,4 @@ manifest.browser_specific_settings = {
 };
 writeFileSync(join(outFirefox, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
 
-console.log("[extension] Built web/extension/dist (Chrome/Edge) and dist-firefox; `npm run zip` zips them.");
+console.log(`[extension] Built web/extension/dist (Chrome/Edge) and dist-firefox, with the ${framework === aotFramework ? "ahead-of-time" : "interpreted"} runtime; \`npm run zip\` zips them.`);

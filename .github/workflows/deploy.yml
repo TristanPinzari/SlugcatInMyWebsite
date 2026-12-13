@@ -57,6 +57,11 @@ jobs:
         with:
           dotnet-version: 9.0.x
 
+      # For the extension's runtime, compiled ahead of time (npm run wasm:aot).
+      # With it, the site's own (interpreted) runtime is relinked too: about
+      # half the size, leaving out the parts of .NET's runtime it doesn't use.
+      - run: dotnet workload install wasm-tools
+
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -94,9 +99,11 @@ jobs:
         with:
           path: web/site/out
 
-      # The browser extension, from the runtime the site build just made.
+      # The browser extension: the site build's sprites and sounds, with the
+      # runtime compiled ahead of time (faster than the site's interpreted one).
       - name: Build and zip the browser extension
         run: |
+          npm run wasm:aot
           npm run extension
           npm run zip
           # (the Chrome/Edge zip; the Firefox one needs Mozilla's signature first)

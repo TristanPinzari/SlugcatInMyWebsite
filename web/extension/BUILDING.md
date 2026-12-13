@@ -11,12 +11,17 @@ Windows, macOS or Linux, with:
   Install from https://nodejs.org/ (the 22.x LTS).
 - **.NET SDK 9.0** (built with 9.0.304). Install from
   https://dotnet.microsoft.com/download/dotnet/9.0; older 9.0 SDKs are under
-  "All .NET 9.0 downloads". No extra .NET workloads are needed.
+  "All .NET 9.0 downloads".
+- The SDK's **wasm-tools** workload, for compiling the simulation to
+  WebAssembly ahead of time: `dotnet workload install wasm-tools`. (With a
+  .NET 10 SDK instead, it's `wasm-tools-net9`.)
 
 The .NET SDK version matters for an exact copy: `dotnet publish` names some
 runtime files by their content hash (for example
 `slugcat/_framework/dotnet.runtime.<hash>.js`), and another SDK version
-produces another runtime.
+produces another runtime. So do the workload's versions: the release build
+lists them in its log (the `dotnet workload list` step of
+`.github/workflows/firefox.yml`).
 
 Rain World itself is **not** needed: the sprites and sounds the extension uses
 are already extracted, in `assets/ingested`.
@@ -39,16 +44,22 @@ npm run build:extension
    `web/site/public/slugcat`. Then `build-embed.mjs` adds `config.json` there
    (from `web/site/src/slugcat/default-config.json`; it also builds the
    website's `slugcat.js`, which the extension doesn't use).
-2. `build-extension.mjs`: bundles and minifies `web/extension/src/*.ts` (and
+2. `build-wasm.mjs --aot`: compiles the simulation again, this time ahead of
+   time (`dotnet publish -c Release -p:RunAOTCompilation=true`, a few
+   minutes), into `web/SlugcatWasm/bin/publish-aot`. The extension uses this
+   runtime (it runs several times faster); the website keeps the one from
+   step 1.
+3. `build-extension.mjs`: bundles and minifies `web/extension/src/*.ts` (and
    the shared code they import from `web/site/src/slugcat`) with esbuild into
-   `content.js`, `auto.js`, `background.js`, `popup.js`, `options.js` and `frame.js`,
-   copies the manifest, HTML, icons and the runtime from step 1, and writes
+   `content.js`, `auto.js`, `background.js`, `popup.js`, `options.js`,
+   `frame.js` and `sim.js`, copies the manifest, HTML, icons, the sprites,
+   sounds and `config.json` from step 1 and the runtime from step 2, and writes
    two builds:
    - `web/extension/dist`: Chrome and Edge (`background.js` as a service worker)
    - `web/extension/dist-firefox`: the same files, with Firefox's
      `browser_specific_settings` added to `manifest.json` and `background.js`
      as a background script (Firefox has no background service workers)
-3. `zip-extension.mjs`: zips them into
+4. `zip-extension.mjs`: zips them into
    `web/extension/slugcat-in-my-browser-<version>.zip` and
    `web/extension/slugcat-in-my-browser-firefox-<version>.zip`.
 
@@ -57,10 +68,12 @@ The Firefox add-on is `web/extension/dist-firefox`, zipped as
 
 ## What in the add-on is generated
 
-- `content.js`, `auto.js`, `background.js`, `popup.js`, `options.js`, `frame.js`: esbuild
-  bundles of the TypeScript in `web/extension/src` and `web/site/src/slugcat`.
-- `slugcat/_framework/*`: the .NET WebAssembly runtime and the compiled
-  simulation, produced by Microsoft's `dotnet publish`.
+- `content.js`, `auto.js`, `background.js`, `popup.js`, `options.js`, `frame.js`,
+  `sim.js`: esbuild bundles of the TypeScript in `web/extension/src` and
+  `web/site/src/slugcat`.
+- `slugcat/_framework/*`: the .NET WebAssembly runtime and the simulation
+  compiled ahead of time to WebAssembly, produced by Microsoft's
+  `dotnet publish` with the wasm-tools workload.
 
 Everything else (`manifest.json`, `popup.html`, `options.html`, `frame.html`, `icons/`, and
 `slugcat/atlas`, `slugcat/sound`, `slugcat/config.json`) is copied from the

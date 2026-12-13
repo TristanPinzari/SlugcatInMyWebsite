@@ -61,6 +61,13 @@ jobs:
           # reviewers can rebuild the same files (dotnet publish names some by hash).
           dotnet-version: 9.0.304
 
+      # For the runtime compiled ahead of time (npm run wasm:aot, in build:extension).
+      # The list goes in the log: the workload versions are part of an exact rebuild.
+      - if: steps.check.outputs.publish == 'true'
+        run: |
+          dotnet workload install wasm-tools
+          dotnet workload list
+
       - if: steps.check.outputs.publish == 'true'
         uses: actions/setup-node@v7
         with:

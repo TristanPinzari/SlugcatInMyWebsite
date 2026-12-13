@@ -6,11 +6,16 @@
 //
 //   node scripts/build-wasm.mjs               always rebuild
 //   node scripts/build-wasm.mjs --if-missing  only if public/slugcat is missing
+//   node scripts/build-wasm.mjs --aot         the browser extension's runtime instead:
+//     compiled ahead of time (RunAOTCompilation) into web/SlugcatWasm/bin/publish-aot,
+//     which build-extension.mjs uses. Several times faster than the interpreted one,
+//     and smaller once running, but a bigger download and a slower build, so the
+//     website keeps the interpreted one. Needs the wasm-tools workload (BUILDING.md).
 //
 // public/slugcat/ is generated and git-ignored (it contains Rain World art).
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const site = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -19,6 +24,23 @@ const project = join(repo, "web", "SlugcatWasm", "SlugcatWasm.csproj");
 const publishDir = join(repo, "web", "SlugcatWasm", "bin", "publish");
 const ingested = join(repo, "assets", "ingested");
 const target = join(site, "public", "slugcat");
+
+if (process.argv.includes("--aot")) {
+  const aotDir = join(repo, "web", "SlugcatWasm", "bin", "publish-aot");
+  console.log("[wasm] dotnet publish SlugcatWasm (Release, compiled ahead of time: a few minutes)...");
+  rmSync(aotDir, { recursive: true, force: true });
+  // Its own intermediate folder: the regular build reusing this one's (in the shared obj/) made a
+  // runtime that fails as it starts ("NIY encountered in method <Module>:.cctor").
+  const intermediate = join(repo, "web", "SlugcatWasm", "obj", "aot") + sep;
+  execFileSync("dotnet", [
+    "publish", project, "-c", "Release", "-p:RunAOTCompilation=true", `-p:IntermediateOutputPath=${intermediate}`,
+    "-o", aotDir, "-nologo", "-v", "q",
+  ], { stdio: "inherit" });
+  // When it was built (the runtime's own files keep the SDK's dates), for build-extension.mjs to tell if it's out of date.
+  writeFileSync(join(aotDir, "built.txt"), new Date().toISOString() + "\n");
+  console.log("[wasm] Done: the extension's runtime in web/SlugcatWasm/bin/publish-aot.");
+  process.exit(0);
+}
 
 if (process.argv.includes("--if-missing") && existsSync(join(target, "_framework", "dotnet.js"))) {
   console.log("[wasm] public/slugcat is up to date enough; run `npm run wasm` to rebuild.");

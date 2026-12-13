@@ -403,6 +403,9 @@ assets aren't; see [License](#license)).
 
 - [.NET 9 SDK](https://dotnet.microsoft.com/download)
 - Node.js 20 or later
+- For the extension's release build only: the SDK's wasm-tools workload
+  (`dotnet workload install wasm-tools`, or `wasm-tools-net9` with a .NET 10
+  SDK)
 
 That's all for working on the site or the extension, on Windows, macOS or
 Linux: the extracted sprites and sounds are committed in `assets/ingested`.
@@ -535,10 +538,15 @@ when a press lands on a Slugcat, and plays the sound.
 ```powershell
 cd web/site
 npm run wasm        # if you haven't already (or after changing the C#)
+npm run wasm:aot    # optional: the faster runtime releases use (a few minutes; needs wasm-tools)
 npm run extension   # -> web/extension/dist and web/extension/dist-firefox
 ```
 
-`npm run build:extension` does both from scratch and zips the result; see
+Without `npm run wasm:aot` the extension uses the website's interpreted
+runtime, which is fine for trying changes but several times slower. Once it's
+been built, change the C# and `npm run extension` asks you to run it again.
+
+`npm run build:extension` does all of it from scratch and zips the result; see
 [web/extension/BUILDING.md](web/extension/BUILDING.md) for the exact versions
 (it's what Mozilla's reviewers follow).
 
