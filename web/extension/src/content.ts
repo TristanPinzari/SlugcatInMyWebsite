@@ -113,7 +113,12 @@ function start(command: ContentCommand): Running {
   let nextScan = 0;
   const rescan = () => (nextScan = 0);
   const overrides = new TerrainRules(rescan);
-  void overrides.load().then(rescan);
+  // (Terrain is looked for once the saved choices are in, so a saved "Hide all" holds from the start.)
+  let loaded = false;
+  void overrides.load().finally(() => {
+    loaded = true;
+    rescan();
+  });
   const editor = new TerrainEditor(overrides, rescan);
 
   // Pointer: tracked for the Slugcats' attention, and for picking them up.
@@ -247,7 +252,7 @@ function start(command: ContentCommand): Running {
       globalThis.slugcatExtension = undefined;
       return;
     }
-    if (time >= nextScan) {
+    if (loaded && time >= nextScan) {
       resolved = overrides.resolve();
       elements = resolved.hideAutomatic
         ? chosenTerrain(resolved.include) // after the editor's "Hide all"
