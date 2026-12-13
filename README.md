@@ -404,8 +404,8 @@ assets aren't; see [License](#license)).
 - [.NET 9 SDK](https://dotnet.microsoft.com/download)
 - Node.js 20 or later
 - For the extension's release build only: the SDK's wasm-tools workload
-  (`dotnet workload install wasm-tools`, or `wasm-tools-net9` with a .NET 10
-  SDK)
+  (`dotnet workload install wasm-tools`, run in this repo so it's installed
+  for the .NET 9 SDK that `global.json` picks)
 
 That's all for working on the site or the extension, on Windows, macOS or
 Linux: the extracted sprites and sounds are committed in `assets/ingested`.

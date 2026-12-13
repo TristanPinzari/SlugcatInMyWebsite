@@ -19,6 +19,7 @@ on:
       # sounds, and the Next.js site (but not its extension-only scripts).
       - src/**
       - web/SlugcatWasm/**
+      - global.json
       - assets/**
       - web/site/**
       - "!web/site/scripts/build-extension.mjs"
@@ -53,9 +54,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # The SDK global.json names (the runner has newer SDKs too, and without it
+      # dotnet would pick the newest, whose wasm-tools is for another .NET).
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: 9.0.x
+          global-json-file: global.json
 
       # For the extension's runtime, compiled ahead of time (npm run wasm:aot).
       # With it, the site's own (interpreted) runtime is relinked too: about

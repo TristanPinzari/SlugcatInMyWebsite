@@ -11,10 +11,11 @@ Windows, macOS or Linux, with:
   Install from https://nodejs.org/ (the 22.x LTS).
 - **.NET SDK 9.0** (built with 9.0.304). Install from
   https://dotnet.microsoft.com/download/dotnet/9.0; older 9.0 SDKs are under
-  "All .NET 9.0 downloads".
+  "All .NET 9.0 downloads". The source's `global.json` makes `dotnet` use a
+  9.0 SDK even when newer ones are installed.
 - The SDK's **wasm-tools** workload, for compiling the simulation to
-  WebAssembly ahead of time: `dotnet workload install wasm-tools`. (With a
-  .NET 10 SDK instead, it's `wasm-tools-net9`.)
+  WebAssembly ahead of time: `dotnet workload install wasm-tools`, run in
+  the source's folder (so it's installed for the 9.0 SDK).
 
 The .NET SDK version matters for an exact copy: `dotnet publish` names some
 runtime files by their content hash (for example

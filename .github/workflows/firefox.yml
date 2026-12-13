@@ -61,10 +61,15 @@ jobs:
           # reviewers can rebuild the same files (dotnet publish names some by hash).
           dotnet-version: 9.0.304
 
-      # For the runtime compiled ahead of time (npm run wasm:aot, in build:extension).
-      # The list goes in the log: the workload versions are part of an exact rebuild.
+      # Exactly that SDK, not just any 9.0 one global.json allows: the runner has
+      # newer SDKs too, and dotnet picks the newest it's allowed. Then the
+      # workload for the runtime compiled ahead of time (npm run wasm:aot, in
+      # build:extension); its versions go in the log, as they're part of an
+      # exact rebuild too.
       - if: steps.check.outputs.publish == 'true'
         run: |
+          dotnet new globaljson --sdk-version 9.0.304 --roll-forward disable --force --output ../..
+          dotnet --version
           dotnet workload install wasm-tools
           dotnet workload list
 
